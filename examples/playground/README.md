@@ -934,7 +934,10 @@ two ways in — compare them side by side in `blog/schema.py`.
 **Uploads are open to anonymous callers, so the column is an allow-list.**
 `Document.attached_file` accepts only `.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`
 and `.gif` (`FileExtensionValidator`, applied by both paths); anything else —
-an `.html` or `.svg` page, say — answers `ok: false` and stores nothing. While
+an `.html` or `.svg` page, say — answers `ok: false` and stores nothing. The
+content is checked too: `validate_upload_signature` requires the leading bytes
+to match the extension (a PNG, JPEG, GIF or PDF signature) and a `.txt` to be
+UTF-8 text without NUL bytes, so a `.png` that holds HTML is refused. While
 `DEBUG` is on, `config/urls.py` serves `MEDIA_URL` through a small view that
 adds `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: sandbox`, so even an allowed file is a download and

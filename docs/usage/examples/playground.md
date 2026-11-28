@@ -400,7 +400,9 @@ curl -s http://127.0.0.1:8000/graphql/ \
 
 The file column is an allow-list (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`,
 `.gif`), applied by both upload paths: an `.html` or `.svg` upload answers
-`ok: false`. While `DEBUG` is on, uploaded files are served as downloads
+`ok: false`. The content must also match its extension's signature (a real
+PNG, JPEG, GIF or PDF, or UTF-8 text for `.txt`), so a `.png` holding HTML is
+refused too. While `DEBUG` is on, uploaded files are served as downloads
 (`Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy:
 sandbox`); in production serve user uploads from a separate domain or CDN, never
 from the application's own origin.
