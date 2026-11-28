@@ -1603,8 +1603,9 @@ class CategoryType(DjangoModelType):
 ```
 
 **`complexity`** — the cost weight of a field returning this type, used by cost
-analysis (`MAX_QUERY_COST`). Make expensive types cost more so a single page of
-them eats more of the budget:
+analysis (`MAX_QUERY_COST`). Make expensive types cost more: it is the field's
+own cost and the weight of each row of a list of that type (it replaces
+`COST_ROW_WEIGHT` there), so a page of them eats more of the budget:
 
 ```python
 class ReportType(DjangoObjectType):

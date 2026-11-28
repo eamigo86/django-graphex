@@ -68,7 +68,11 @@ def test_changelog_dates_the_release_above_4_3_0() -> None:
     """
     for relative in ("CHANGELOG.md", "docs/changelog.md"):
         notes = (ROOT / relative).read_text(encoding="utf-8")
-        headings = [line for line in notes.splitlines() if line.startswith("## ")]
+        headings = [
+            line
+            for line in notes.splitlines()
+            if line.startswith("## ") and line != "## Unreleased"
+        ]
         assert headings[:2] == [f"## {VERSION} — {DATE}", "## 4.3.0 — 2026-11-26"]
         section = notes.split(headings[0], maxsplit=1)[1].split(headings[1])[0]
         assert "#262" in section

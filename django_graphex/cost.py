@@ -11,9 +11,9 @@ depth times page size in a single number:
 - "multiplier": a list field's page size (the "limit" / "page_size" / "first" /
   "last" argument), capped at "MAX_PAGE_SIZE"; 1 otherwise.
 - "row": the weight of one requested row of an object list: the row type's
-  "Meta.complexity" when declared, else "COST_ROW_WEIGHT" (default 1). It is 0
-  for every other field, and "COST_ROW_WEIGHT = 0" turns row weighting off
-  entirely, so a page of scalar-only rows still costs by its size.
+  "Meta.complexity" when declared, else "COST_ROW_WEIGHT" (default 1), and 0
+  for every other field. With rows weighted, a page of scalar-only rows costs
+  by its size; "COST_ROW_WEIGHT = 0" turns row weighting off entirely.
 
 The estimate seeds enforcement ("MAX_QUERY_COST" via
 "CostLimitValidationRule") and optional reporting ("EXPOSE_QUERY_COST" adds
