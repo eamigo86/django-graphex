@@ -4,9 +4,9 @@ This guide covers the move from 4.2 to 4.3. If you are still on 4.1, follow
 the [4.2 upgrade guide](UPGRADE-4.2.md) first.
 
 ```bash
-uv add "django-graphex==4.3.0"
+uv add "django-graphex==4.3.1"
 # or
-pip install "django-graphex==4.3.0"
+pip install "django-graphex==4.3.1"
 ```
 
 4.3 keeps the `graphql-core>=3.3.1,<3.4` requirement of 4.2.
@@ -37,3 +37,8 @@ the differences you can notice.
   `NULL` rows, which were skipped before.
 - **Client page.** The `/graphql/client/` page gained a Stop control and
   context-aware completion. No action is needed.
+
+## Upgrading to 4.3.1
+
+4.3.1 is a patch release that only makes two tests deterministic. It has no
+library, behavior or requirement change, so there is nothing to migrate.
