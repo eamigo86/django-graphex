@@ -65,14 +65,16 @@ def _post(
 
 
 _VARIABLE_QUERY = "query Probe($n: Int = 5) { items(limit: $n) { child { name } } }"
-_LIMITS = {"MAX_QUERY_COST": 120, "MAX_PAGE_SIZE": None, "DEFAULT_PAGE_SIZE": 100}
+# Cost is 1 + n * (row 1 + child 1) = 1 + 2n: the static fallback (100 rows) is
+# 201, which the budget must still admit, while a real limit of 150 costs 301.
+_LIMITS = {"MAX_QUERY_COST": 250, "MAX_PAGE_SIZE": None, "DEFAULT_PAGE_SIZE": 100}
 
 
 @override_settings(DJANGO_GRAPHEX=_LIMITS)
 def test_high_variable_is_rejected_before_resolver_on_validation_cache_hits() -> None:
     """Reject a real limit of 150 after document validation is cached.
 
-    A repeated request must not bypass the bound operation cost of 151.
+    A repeated request must not bypass the bound operation cost of 301.
     """
     resolved: list[int] = []
     view = GraphQLView.as_view(schema=SimpleNamespace(graphql_schema=_schema(resolved)))
@@ -88,7 +90,7 @@ def test_high_variable_is_rejected_before_resolver_on_validation_cache_hits() ->
             status, body = _post(view, _VARIABLE_QUERY, {"n": 150})
             assert status == 400
             assert body["errors"][0]["extensions"]["code"] == "QUERY_TOO_COMPLEX"
-            assert "151" in body["errors"][0]["message"]
+            assert "301" in body["errors"][0]["message"]
         assert validate_spy.call_count == 1
     assert resolved == []
 

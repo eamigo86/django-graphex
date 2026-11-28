@@ -4,12 +4,16 @@ Cost analysis estimates how much work a query asks for before execution and
 rejects queries over a budget. Unlike depth limiting it captures width times
 depth times page size in a single number:
 
-    cost(field) = own_cost + multiplier * sum(cost(child) for child in children)
+    cost(field) = own_cost + multiplier * (row + sum(cost(child)))
 
 - "own_cost": 0 for scalar leaves, 1 for object/list fields, or a type's
   "Meta.complexity" when declared.
 - "multiplier": a list field's page size (the "limit" / "page_size" / "first" /
   "last" argument), capped at "MAX_PAGE_SIZE"; 1 otherwise.
+- "row": the weight of one requested row of an object list: the row type's
+  "Meta.complexity" when declared, else "COST_ROW_WEIGHT" (default 1). It is 0
+  for every other field, and "COST_ROW_WEIGHT = 0" turns row weighting off
+  entirely, so a page of scalar-only rows still costs by its size.
 
 The estimate seeds enforcement ("MAX_QUERY_COST" via
 "CostLimitValidationRule") and optional reporting ("EXPOSE_QUERY_COST" adds
@@ -154,7 +158,7 @@ class _CostAnalyzer:
         a defense for callers that reach this walker directly.
         """
         #: Open levels as [selections, parent type, running total, how the
-        #: finished total folds into its parent: a list multiplier and own cost
+        #: finished total folds into its parent: a list multiplier, row weight and own cost
         #: for a field, or a memo key for a fragment spread, plus the cycle-cut
         #: count when that spread was entered].
         stack: list[list[Any]] = [
@@ -189,12 +193,13 @@ class _CostAnalyzer:
                         frame[2] += own
                         continue
                     multiplier = self._list_multiplier(selection, field_def)
+                    row = self._row_weight(field_type, field_def)
                     stack.append(
                         [
                             iter(selection.selection_set.selections),
                             field_type,
                             0,
-                            (own, multiplier),
+                            (own, multiplier, row),
                             None,
                             0,
                         ]
@@ -259,8 +264,8 @@ class _CostAnalyzer:
                 if not stack:
                     return int(total)
                 if weights is not None:
-                    own, multiplier = weights
-                    total = own + multiplier * total
+                    own, multiplier, row = weights
+                    total = own + multiplier * (row + total)
                 elif key is not None:
                     active.discard(key[0])
                     if cuts_before == self._cycle_cuts:
@@ -287,6 +292,24 @@ class _CostAnalyzer:
         if declared is not None:
             return declared
         return 1 if has_children else 0
+
+    def _row_weight(self, field_type: GraphQLNamedType, field_def: Any) -> int:
+        """Return the weight of one requested row of an object-list field.
+
+        Args:
+            field_type: The named type of the field.
+            field_def: The field definition, used to tell a list from an object.
+
+        Returns:
+            0 for a field that is not a list or when "COST_ROW_WEIGHT" is 0;
+            otherwise the row type's "Meta.complexity" when declared, else
+            "COST_ROW_WEIGHT".
+        """
+        configured = int(_settings_value("COST_ROW_WEIGHT"))
+        if not configured or not self._is_list_field(field_def):
+            return 0
+        declared = _type_complexity(field_type)
+        return configured if declared is None else declared
 
     def _list_multiplier(self, node: FieldNode, field_def: Any) -> int:
         """Return the page-size multiplier for a (possibly list) field."""

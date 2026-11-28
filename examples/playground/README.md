@@ -956,17 +956,18 @@ rejected immediately with a `QUERY_TOO_DEEP` error.
 
 **`MAX_QUERY_COST`** is **off by default** (the playground comments it out, so no
 budget is enforced). Pick the number by measuring: each paginated level
-multiplies its children by its page size, and a list with no explicit page size
-is charged at `MAX_PAGE_SIZE` (100). Measured with `analyze_cost` on the seeded
-schema:
+multiplies its children and one row weight (`COST_ROW_WEIGHT`, default 1; a row
+type's `Meta.complexity` when it declares one) by its page size, and a list with
+no explicit page size is charged at `MAX_PAGE_SIZE` (100). Measured with
+`analyze_cost` on the seeded schema:
 
 | Query | Cost |
 |---|---|
-| `{ posts { results(limit: 1) { id } } }` | 3 |
-| `{ post(id: 1) { id title author { name } comments { results(first: 5) { text } } } }` | 5 |
-| README example 1 (three paginators, nested tags and comments) | 338 |
-| README example 2(b) (`authors → posts` with filter and `category`) | 502 |
-| `{ authors { results { posts { results { comments { results { text } } } } } } }` | 20,302 |
+| `{ posts { results(limit: 1) { id } } }` | 5 |
+| `{ post(id: 1) { id title author { name } comments { results(first: 5) { text } } } }` | 10 |
+| README example 1 (three paginators, nested tags and comments) | 1,361 |
+| README example 2(b) (`authors → posts` with filter and `category`) | 1,002 |
+| `{ authors { results { posts { results { comments { results { text } } } } } } }` | 1,040,402 |
 
 So a budget of `200` lets small list queries through but already refuses the
 two richest README examples. This playground suggests **10,000**, which lets

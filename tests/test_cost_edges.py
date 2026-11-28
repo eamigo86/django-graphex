@@ -94,7 +94,8 @@ def test_inline_fragment_with_type_condition_is_costed() -> None:
     are costed instead of being skipped as unresolvable.
     """
     doc = parse("{ items(limit: 2) { ... on Item { name } } }")
-    assert analyze_cost(_schema(), doc).total == 1  # list own cost; leaf is free
+    # list own cost 1 + 2 rows * (row weight 1 + free leaf) = 3
+    assert analyze_cost(_schema(), doc).total == 3
 
 
 # --------------------------------------------------------------------------- #
@@ -136,7 +137,8 @@ def test_cyclic_fragment_spread_raises_graphql_error() -> None:
         if isinstance(definition, OperationDefinitionNode)
     )
     analyzer = _CostAnalyzer(_schema(), lambda _name: fragment, {}, {})
-    assert analyzer.operation_cost(operation) == 1
+    # items: 1 + 2 rows * (row weight 1 + 0): the cut spread adds nothing.
+    assert analyzer.operation_cost(operation) == 3
     assert analyzer._cycle_cuts == 1
 
 
@@ -161,8 +163,8 @@ def test_list_without_page_size_uses_default_page_size() -> None:
     query = GraphQLObjectType("Query", {"items": GraphQLField(GraphQLList(item))})
     schema = GraphQLSchema(query=query)
     doc = parse("{ items { child { x } } }")
-    # own(items)=1 + DEFAULT_PAGE_SIZE(7) * own(child)=1 -> 1 + 7*1 = 8.
-    assert analyze_cost(schema, doc).total == 8
+    # own(items)=1 + DEFAULT_PAGE_SIZE(7) * (row 1 + own(child)=1) -> 1 + 7*2 = 15.
+    assert analyze_cost(schema, doc).total == 15
 
 
 @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": None, "DEFAULT_PAGE_SIZE": 7})
@@ -193,9 +195,9 @@ def test_nonnull_list_field_is_treated_as_list() -> None:
     without error.
     """
     doc = parse("{ nnItems { name } }")
-    # own(nnItems)=1, children cost 0 (scalar). Multiplier doesn't change the
-    # total when children are free, but is_list_field must run without error.
-    assert analyze_cost(_schema(), doc).total == 1
+    # own(nnItems)=1, children cost 0 (scalar), so only the row weight is
+    # multiplied: 1 + 5 * (1 + 0) = 6. A list that was not recognized would be 1.
+    assert analyze_cost(_schema(), doc).total == 6
 
 
 # --------------------------------------------------------------------------- #
@@ -211,8 +213,9 @@ def test_variable_page_size_non_int_default_falls_through() -> None:
     """
     doc = parse('query($n: String = "big") { items(limit: $n) { name } }')
     # `limit` value is a variable with no usable int -> falls back to is_list +
-    # MAX_PAGE_SIZE cap; children are free so total is the list own cost.
-    assert analyze_cost(_schema(), doc).total == 1
+    # MAX_PAGE_SIZE cap (1000); children are free so only the row weight counts:
+    # 1 + 1000 * (1 + 0) = 1001.
+    assert analyze_cost(_schema(), doc).total == 1001
 
 
 # --------------------------------------------------------------------------- #
@@ -279,5 +282,6 @@ def test_page_size_after_a_non_pagination_argument_is_found() -> None:
     )
     doc = parse('{ items(q: "x", limit: 5) { child { x } } }')
 
-    # own(items)=1 + limit(5) * own(child)=1 -> 6, not the MAX_PAGE_SIZE fallback.
-    assert analyze_cost(GraphQLSchema(query=query), doc).total == 6
+    # own(items)=1 + limit(5) * (row 1 + own(child)=1) -> 11, not the
+    # MAX_PAGE_SIZE fallback (1 + 50 * 2 = 101).
+    assert analyze_cost(GraphQLSchema(query=query), doc).total == 11
