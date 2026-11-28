@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.3.1 — 2026-11-28
+
+Test-only patch: no library or behavior change.
+
+### Fixes and changes
+
+- The test `test_custom_executor_owned_coroutine_is_closed` no longer looks for the
+  executor's coroutine through `gc.get_objects()`, where it could already be freed;
+  it keeps the coroutine in a test-owned list ([#262](https://github.com/eamigo86/django-graphex/pull/262)).
+- The hostile-message suggestion-strip tests assert that cost grows linearly with
+  message length instead of a 0.5 s wall-clock budget that a slow runner could miss
+  ([#263](https://github.com/eamigo86/django-graphex/pull/263)).
+
 ## 4.3.0 — 2026-11-26
 
 ### Added
