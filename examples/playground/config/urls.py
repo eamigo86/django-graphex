@@ -11,6 +11,7 @@ import re
 from blog.schema import schema
 from django.conf import settings
 from django.contrib import admin
+from django.contrib.auth.views import LoginView, LogoutView
 from django.http import HttpRequest, HttpResponse
 from django.urls import path, re_path
 from django.views.static import serve
@@ -21,6 +22,11 @@ from django_graphex.views import AuthenticatedGraphQLView, GraphQLView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
+    # Session login for accounts made by "registerUser" (non-staff, so the admin
+    # refuses them). Log in here, then "me" and /graphql/secure/ see the session.
+    # Logout is POST-only (Django 5+).
+    path("accounts/login/", LoginView.as_view(), name="login"),
+    path("accounts/logout/", LogoutView.as_view(), name="logout"),
     # Queries and mutations over HTTP + GraphiQL. Trailing slash is intentional on
     # all routes: Django's APPEND_SLASH = True redirects /graphql -> /graphql/, but
     # POST-only GraphQL clients (which do not follow redirects) must use the
