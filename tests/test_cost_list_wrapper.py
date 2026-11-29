@@ -116,8 +116,10 @@ def test_nested_lists_scale_with_the_product_of_page_sizes(
 ) -> None:
     """Each list level multiplies once, by its own page size.
 
-    Every wrapper and every "results" costs 1; scalar leaves cost 0. So the
-    three levels cost 2 + authors * (2 + posts * (2 + comments * 0)).
+    Every wrapper and every "results" costs 1, each requested row weighs 1
+    and scalar leaves cost 0. The innermost list costs 1 + comments, its
+    wrapper 2 + comments, so the three levels cost
+    2 + authors * (3 + posts * (3 + comments)).
 
     Args:
         paginator: Builds the paginator of every list type.
@@ -132,7 +134,9 @@ def test_nested_lists_scale_with_the_product_of_page_sizes(
         % (arg, authors, arg, posts, arg, comments)
     )
 
-    assert _cost(_schema(paginator), query) == 2 + authors * (2 + posts * 2)
+    assert _cost(_schema(paginator), query) == 2 + authors * (
+        3 + posts * (3 + comments)
+    )
 
 
 @pytest.mark.parametrize(("paginator", "arg"), PAGINATORS)
@@ -147,14 +151,18 @@ def test_page_size_changes_the_estimate(paginator: Paginator, arg: str) -> None:
     schema = _schema(paginator)
     query = "{ authors { results(%s: %d) { posts { totalCount } } } }"
 
-    assert _cost(schema, query % (arg, 1)) == 3
-    assert _cost(schema, query % (arg, 10)) == 12
+    # results = 1 + size * (row 1 + posts wrapper 1); the outer wrapper adds 1.
+    assert _cost(schema, query % (arg, 1)) == 4
+    assert _cost(schema, query % (arg, 10)) == 22
 
 
 @pytest.mark.parametrize(("paginator", "arg"), PAGINATORS)
 @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 100})
 def test_wide_and_count_only_queries(paginator: Paginator, arg: str) -> None:
     """Aliases add one list each; a wrapper read only for its count is not a list.
+
+    Each alias is 1 + 100 * (1 row + 0) = 101, so 500 of them under the
+    wrapper (own 1) cost 1 + 500 * 101 = 50501.
 
     Args:
         paginator: Builds the paginator of every list type.
@@ -163,7 +171,7 @@ def test_wide_and_count_only_queries(paginator: Paginator, arg: str) -> None:
     schema = _schema(paginator)
     wide = " ".join(f"a{i}: results({arg}: 100) {{ id }}" for i in range(500))
 
-    assert _cost(schema, "{ authors { %s } }" % wide) == 501
+    assert _cost(schema, "{ authors { %s } }" % wide) == 50501
     assert _cost(schema, "{ authors { totalCount } }") == 1
 
 
@@ -180,7 +188,8 @@ def test_results_without_a_page_size_fall_back_once(
     """
     query = "{ authors { results { posts { totalCount } } } }"
 
-    assert _cost(_schema(paginator), query) == 2 + 100 * 1
+    # results = 1 + 100 * (row 1 + posts wrapper 1) = 201; the wrapper adds 1.
+    assert _cost(_schema(paginator), query) == 2 + 100 * 2
 
 
 @pytest.mark.django_db

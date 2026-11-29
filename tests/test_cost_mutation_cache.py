@@ -22,8 +22,10 @@ from graphql import (
 from django_graphex.views import _CACHE_MUTATION_EXECUTED_FLAG, GraphQLView
 from tests.models import Author
 
+# Cost is 1 + n * (row 1 + child 1): the static fallback (100 rows) is 201,
+# which the budget admits, while n = 150 costs 301 and is refused.
 _SETTINGS = {
-    "MAX_QUERY_COST": 120,
+    "MAX_QUERY_COST": 250,
     "MAX_PAGE_SIZE": None,
     "DEFAULT_PAGE_SIZE": 100,
     "CACHE_ACTIVE": True,

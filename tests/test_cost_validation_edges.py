@@ -190,8 +190,8 @@ def test_analyze_cost_inline_fragment_without_type_condition() -> None:
     """
     # `... { name }` (no `on Type`) keeps the parent type, adds no nesting.
     doc = parse("{ items(limit: 2) { ... { name } } }")
-    # name is a scalar leaf (cost 0) so total is just the list's own cost (1).
-    assert analyze_cost(_schema(), doc).total == 1
+    # name is a scalar leaf (cost 0): own 1 + 2 rows * (row weight 1 + 0) = 3.
+    assert analyze_cost(_schema(), doc).total == 3
 
 
 @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
@@ -203,7 +203,8 @@ def test_analyze_cost_missing_fragment_is_skipped() -> None:
     """
     # A spread referencing an undefined fragment is ignored.
     doc = parse("{ items(limit: 2) { ...Ghost } }")
-    assert analyze_cost(_schema(), doc).total == 1
+    # The dangling spread adds nothing: own 1 + 2 rows * (row weight 1 + 0) = 3.
+    assert analyze_cost(_schema(), doc).total == 3
 
 
 @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
@@ -216,8 +217,9 @@ def test_analyze_cost_variable_non_integer_value_falls_through() -> None:
     # A bound variable that can't be int()-ed -> page size treated as unset.
     doc = parse("query($n: Int) { items(limit: $n) { name } }")
     total = analyze_cost(_schema(), doc, variable_values={"n": "not-an-int"}).total
-    # falls back to MAX_PAGE_SIZE multiplier but children are scalar (0) -> own=1
-    assert total == 1
+    # falls back to the MAX_PAGE_SIZE multiplier (1000); children are scalar (0),
+    # so own 1 + 1000 * (row weight 1 + 0) = 1001.
+    assert total == 1001
 
 
 @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
@@ -230,5 +232,7 @@ def test_analyze_cost_complexity_applied() -> None:
     doc = parse("{ items(limit: 2) { name } }")
     base = analyze_cost(_schema(), doc).total
     weighted = analyze_cost(_schema(complexity=9), doc).total
-    assert weighted == 9  # the declared own cost replaces the default 1
-    assert base == 1
+    # The declared complexity replaces the default 1 as the own cost and is the
+    # row weight too: 9 + 2 * (9 + 0) = 27; the default is 1 + 2 * (1 + 0) = 3.
+    assert weighted == 27
+    assert base == 3

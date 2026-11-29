@@ -274,11 +274,11 @@ class CostSkipIncludeFieldTest(TestCase):
         """
         schema = _build_cost_schema()
         # companies(10) is counted; its properties child is @skip(if:true) → 0 children cost
-        # companies own = 1, children = 0 → total = 1
+        # companies own = 1, children = 0, 10 rows weigh 1 each → total = 11
         q = "{ companies(limit: 10) { properties(limit: 5) @skip(if: true) { owner { name } } } }"
         cost = _cost(schema, q)
-        # properties skipped → companies = 1 (own) + 10*0 (no children)
-        self.assertEqual(cost, 1)
+        # properties skipped → companies = 1 (own) + 10*(1 row + 0) = 11
+        self.assertEqual(cost, 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_nested_include_false_on_child_reduces_cost(self) -> None:
@@ -289,7 +289,7 @@ class CostSkipIncludeFieldTest(TestCase):
         """
         schema = _build_cost_schema()
         q = "{ companies(limit: 10) { properties(limit: 5) @include(if: false) { owner { name } } } }"
-        self.assertEqual(_cost(schema, q), 1)
+        self.assertEqual(_cost(schema, q), 11)
 
 
 # ============================================================================ #
@@ -321,8 +321,8 @@ class CostSkipIncludeInlineFragmentTest(TestCase):
           }
         }
         """
-        # The inline fragment is skipped → no properties cost → companies = 1
-        self.assertEqual(_cost(schema, q), 1)
+        # The inline fragment is skipped → no properties cost → companies = 1 + 10*(1 + 0) = 11
+        self.assertEqual(_cost(schema, q), 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_inline_fragment_include_if_false_excluded(self) -> None:
@@ -341,7 +341,7 @@ class CostSkipIncludeInlineFragmentTest(TestCase):
           }
         }
         """
-        self.assertEqual(_cost(schema, q), 1)
+        self.assertEqual(_cost(schema, q), 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_inline_fragment_skip_if_false_included(self) -> None:
@@ -394,8 +394,8 @@ class CostSkipIncludeFragmentSpreadTest(TestCase):
           properties(limit: 5) { owner { name } }
         }
         """
-        # Fragment spread is skipped → companies = 1 (own) + 10*0
-        self.assertEqual(_cost(schema, q), 1)
+        # Fragment spread is skipped → companies = 1 (own) + 10*(1 row + 0) = 11
+        self.assertEqual(_cost(schema, q), 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_fragment_spread_include_if_false_excluded(self) -> None:
@@ -415,7 +415,7 @@ class CostSkipIncludeFragmentSpreadTest(TestCase):
           properties(limit: 5) { owner { name } }
         }
         """
-        self.assertEqual(_cost(schema, q), 1)
+        self.assertEqual(_cost(schema, q), 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_fragment_spread_skip_if_false_included(self) -> None:

@@ -69,6 +69,7 @@ DJANGO_GRAPHEX = {
     "DEFAULT_LIST_MULTIPLIER": 10,
     "COST_PAGINATION_ARGS": ("limit", "page_size", "first", "last"),
     "COST_DIRECTIVE": 0,                # cost per custom directive use (0 = free)
+    "COST_ROW_WEIGHT": 1,               # weight of each requested row of an object list (0 = rows are free)
 
     # --- Filtering --------------------------------------------------------- #
     "COMMON_FILTER_LOOKUPS": ("exact", "in", "isnull"),
@@ -327,6 +328,7 @@ DJANGO_GRAPHEX = {
 | `DEFAULT_LIST_MULTIPLIER` | `10` | Cost multiplier for a list field whose page size is unknown (no literal/variable value and no `MAX_PAGE_SIZE` cap). |
 | `COST_PAGINATION_ARGS` | `("limit", "page_size", "first", "last")` | Argument names treated as a real list field's page size when costing a field, compared in snake_case form (`page_size` matches `pageSize`). |
 | `COST_DIRECTIVE` | `0` | Cost added for every custom directive use (`@replace`, `@center`, ...) on a field, multiplied by the enclosing lists like any other field cost, so aliases x directives is visible to `MAX_QUERY_COST`. `0` keeps directives free (existing totals unchanged); it must be a non-negative integer, anything else raises `ImproperlyConfigured` when the setting is read. A directive runs once on the whole value of its field, so one on a scalar list field is costed once; only the enclosing object lists multiply it. `@skip` and `@include` are never charged. A value such as `1` or `2` is a reasonable starting point; try it with `EXPOSE_QUERY_COST` first. |
+| `COST_ROW_WEIGHT` | `1` | Weight of each requested row of an object list inside the page-size multiplier: an object list costs `own + page_size * (row + children)`, so a page of `id`-only rows still grows with its size and aliases of a full page add up. `row` is the row type's `Meta.complexity` when it declares one, otherwise this setting. `0` disables row weighting entirely, `Meta.complexity` included, and restores the pre-4.4 calculation. Non-list object fields, the `DjangoListObjectType` wrapper (its `results` list carries the weight) and scalar lists get no row weight. It must be a non-negative integer, anything else raises `ImproperlyConfigured` when the setting is read. Only matters when `MAX_QUERY_COST` is set. |
 
 See [Query Optimization](query-optimization.md) and [Security](security.md) for the depth/cost guides.
 

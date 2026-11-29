@@ -12,6 +12,23 @@ All notable changes to this library are documented here. The format is based on
     explains every change with before/after examples (install `django-graphex`,
     import `django_graphex`).
 
+## Unreleased
+
+### Behavior changes
+
+- Query cost now weighs every requested row inside the list multiplier. An object list
+  (a list field with a selection set) costs `own + page_size * (row + children)`, where
+  `row` is the row type's `Meta.complexity` when it declares one and the new
+  `COST_ROW_WEIGHT` setting (default `1`) otherwise. Before, a page of scalar-only rows
+  cost the same for every page size, so `results(first: 100) { id }` cost as little as
+  `first: 1` and aliases of a full page bypassed `MAX_QUERY_COST`
+  ([#266](https://github.com/eamigo86/django-graphex/issues/266)).
+  - Only projects that set `MAX_QUERY_COST` are affected (its default is `None`).
+  - Estimates for list queries rise, so an existing budget may need raising: measure
+    your own queries with `EXPOSE_QUERY_COST` and set the budget again.
+  - Set `COST_ROW_WEIGHT = 0` to restore the previous calculation. It disables row
+    weighting entirely, `Meta.complexity` included.
+
 ## 4.3.1 — 2026-11-28
 
 Test-only patch: no library or behavior change.

@@ -133,6 +133,9 @@ DEFAULTS = {
     "MAX_DIRECTIVE_OUTPUT_TOTAL": 10_000_000,
     # Cost added for each custom directive use on a field (0 = directives are free).
     "COST_DIRECTIVE": 0,
+    # Weight of each requested row of an object list (0 = rows are free, and a
+    # type's Meta.complexity no longer weighs its rows).
+    "COST_ROW_WEIGHT": 1,
     # Multiplier for a list field whose page size is unknown (no literal/variable
     # value and no MAX_PAGE_SIZE cap to fall back to).
     "DEFAULT_LIST_MULTIPLIER": 10,
@@ -384,6 +387,13 @@ class _BaseAPISettings:
             raise ImproperlyConfigured(
                 f"{self.setting_name}['COST_DIRECTIVE'] = {value!r} must be a "
                 "non-negative integer (0 makes directives free)."
+            )
+        if attr == "COST_ROW_WEIGHT" and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            raise ImproperlyConfigured(
+                f"{self.setting_name}['COST_ROW_WEIGHT'] = {value!r} must be a "
+                "non-negative integer (0 disables row weighting)."
             )
         if attr in SETTING_CHOICES:
             _validate_choice(value, attr, self.setting_name)

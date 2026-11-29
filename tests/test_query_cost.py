@@ -100,10 +100,10 @@ class CostEngineTest(TestCase):
         contributed by nested list fields with literal limit arguments.
         """
         schema = _build_schema()
-        # companies = 1 + L*(properties); properties = 1 + P*(owner=1)
-        # L=10, P=20 -> properties=21 -> companies = 1 + 10*21 = 211
+        # list = own + size * (row 1 + children); owner = 1 (not a list)
+        # properties = 1 + 20*(1+1) = 41 -> companies = 1 + 10*(1+41) = 421
         q = "{ companies(limit: 10) { properties(limit: 20) { owner { name } } } }"
-        self.assertEqual(_cost(schema, q), 211)
+        self.assertEqual(_cost(schema, q), 421)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_scalars_cost_zero(self) -> None:
@@ -113,8 +113,8 @@ class CostEngineTest(TestCase):
         inflating the cost of scalar-only queries.
         """
         schema = _build_schema()
-        # only scalars under the list -> 1 + 10*0 = 1
-        self.assertEqual(_cost(schema, "{ companies(limit: 10) { name } }"), 1)
+        # scalars add nothing; the 10 rows weigh 1 each -> 1 + 10*(1+0) = 11
+        self.assertEqual(_cost(schema, "{ companies(limit: 10) { name } }"), 11)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 5})
     def test_page_size_capped_at_max_page_size(self) -> None:
@@ -124,9 +124,10 @@ class CostEngineTest(TestCase):
         the cost estimator under-report the true resolved query cost.
         """
         schema = _build_schema()
-        # limits 10/20 capped to 5/5 -> properties = 1 + 5*1 = 6; companies = 1 + 5*6 = 31
+        # limits 10/20 capped to 5/5 -> properties = 1 + 5*(1+1) = 11;
+        # companies = 1 + 5*(1+11) = 61
         q = "{ companies(limit: 10) { properties(limit: 20) { owner { name } } } }"
-        self.assertEqual(_cost(schema, q), 31)
+        self.assertEqual(_cost(schema, q), 61)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_variable_page_size_resolved(self) -> None:
@@ -137,8 +138,8 @@ class CostEngineTest(TestCase):
         """
         schema = _build_schema()
         q = "query($n: Int){ companies(limit: $n) { properties(limit: 2) { owner { name } } } }"
-        # properties = 1 + 2*1 = 3; companies = 1 + n*3
-        self.assertEqual(_cost(schema, q, variables={"n": 4}), 13)
+        # properties = 1 + 2*(1+1) = 5; companies = 1 + n*(1+5) = 25
+        self.assertEqual(_cost(schema, q, variables={"n": 4}), 25)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_variable_default_used_when_unbound(self) -> None:
@@ -150,8 +151,8 @@ class CostEngineTest(TestCase):
         schema = _build_schema()
         # unbound variable -> its declared default (3) is used
         q2 = "query($n: Int = 3){ companies(limit: $n) { properties(limit: 2) { owner { name } } } }"
-        # properties = 3 -> companies = 1 + 3*3 = 10
-        self.assertEqual(_cost(schema, q2), 10)
+        # properties = 1 + 2*(1+1) = 5 -> companies = 1 + 3*(1+5) = 19
+        self.assertEqual(_cost(schema, q2), 19)
 
     @override_settings(
         DJANGO_GRAPHEX={
@@ -170,9 +171,9 @@ class CostEngineTest(TestCase):
         schema = _build_schema()
         cost_module._unbounded_warned = True  # silence the one-shot warning here
         # no limit args, no cap -> mult 10 each
-        # properties = 1 + 10*1 = 11; companies = 1 + 10*11 = 111
+        # properties = 1 + 10*(1+1) = 21; companies = 1 + 10*(1+21) = 221
         q = "{ companies { properties { owner { name } } } }"
-        self.assertEqual(_cost(schema, q), 111)
+        self.assertEqual(_cost(schema, q), 221)
 
     @override_settings(
         DJANGO_GRAPHEX={
@@ -241,7 +242,7 @@ class CostEngineTest(TestCase):
         )
         self.assertEqual(
             _cost(schema, "{ many(limit: 4) { nested { value } } }"),
-            5,
+            9,
         )
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
@@ -252,8 +253,8 @@ class CostEngineTest(TestCase):
         would be ignored in favor of the default per-field weight.
         """
         schema = _build_schema(company_complexity=5)
-        # own(company)=5 -> companies = 5 + 10*0 = 5
-        self.assertEqual(_cost(schema, "{ companies(limit: 10) { name } }"), 5)
+        # own(company)=5 and each row weighs 5 -> companies = 5 + 10*(5+0) = 55
+        self.assertEqual(_cost(schema, "{ companies(limit: 10) { name } }"), 55)
 
     @override_settings(DJANGO_GRAPHEX={"MAX_PAGE_SIZE": 1000})
     def test_fragment_does_not_bypass(self) -> None:

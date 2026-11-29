@@ -100,11 +100,21 @@ cost back to clients. It captures *width × depth × page
 size* in one number:
 
 ```
-cost(field) = own_cost + multiplier × Σ cost(children)
+cost(field) = own_cost + multiplier × (row + Σ cost(children))
 ```
 
 - **`own_cost`** — `0` for scalar leaves, `1` for object/list fields, or the
   type's `Meta.complexity` when declared.
+- **`row`** — the weight of one requested row of an **object list** (a list
+  field with a selection set): the row type's `Meta.complexity` when it declares
+  one, otherwise [`COST_ROW_WEIGHT`](#configuring) (default `1`). It is `0` for
+  every other field: non-list object fields, the `DjangoListObjectType`
+  container (its `results` list carries the weight) and scalar lists. Because
+  of it a page of `id`-only rows still costs by its size, so
+  `results(first: 100) { id }` costs more than `results(first: 1) { id }`, and
+  500 aliases of a full page add up instead of costing almost nothing.
+  `COST_ROW_WEIGHT = 0` disables row weighting entirely, `Meta.complexity`
+  included, and gives the pre-4.4 calculation back.
 - **`multiplier`** — a list field's page size (the `limit` / `page_size` /
   `first` / `last` argument), clamped to `0` at the low end and capped at
   `MAX_PAGE_SIZE`; `1` otherwise. A zero or negative page size is rejected at
@@ -140,6 +150,7 @@ DJANGO_GRAPHEX = {
 | `DEFAULT_PAGE_SIZE` | `100` | Fallback multiplier when `MAX_PAGE_SIZE` is not set; also the library's inherited page size, not a hard cap. |
 | `DEFAULT_LIST_MULTIPLIER` | `10` | Last-resort multiplier when neither `MAX_PAGE_SIZE` nor `DEFAULT_PAGE_SIZE` is set; triggers a `RuntimeWarning`. |
 | `COST_DIRECTIVE` | `0` | Cost added per custom directive use on a field. |
+| `COST_ROW_WEIGHT` | `1` | Weight of each requested row of an object list, inside the page-size multiplier. A row type's `Meta.complexity` replaces it for that type. `0` turns row weighting off (and ignores `Meta.complexity` as a row weight). Must be a non-negative integer. |
 | `COST_PAGINATION_ARGS` | `("limit", "page_size", "first", "last")` | Argument names read as a real list field's page size. Names are compared in snake_case form, so `page_size` also matches the wire name `pageSize`. A custom `page_size_query_param` such as `per_page` must be added here. |
 
 When a list field has no pagination argument, cost analysis uses
@@ -147,8 +158,14 @@ When a list field has no pagination argument, cost analysis uses
 This applies even when the GraphQL parser represents an empty argument list as
 absent; the last fallback still emits its one-time unbounded-list warning.
 
+For example, with `MAX_PAGE_SIZE = 100` and the default row weight,
+`{ invoices { results(first: 100) { id } } }` costs
+`1 + 1 × (1 + 100 × (1 + 0)) = 102` where `first: 1` costs `3`, and 500 aliases
+of `results(first: 100) { id }` cost `50,501`, over a budget of `15,000`.
+
 Declare per-type weights with `Meta.complexity`, so expensive types eat more of
-the budget:
+the budget. The weight is the type's own cost and, on a list of that type, the
+weight of each row:
 
 ```python
 class CategoryModelType(DjangoModelType):
@@ -224,10 +241,11 @@ and the budget, then set `MAX_QUERY_COST` to start enforcing.
     `QUERY_TOO_COMPLEX` instead of executing. The public `analyze_cost` API
     and cost model are unchanged.
 
-    For example, with `MAX_QUERY_COST=120`, `DEFAULT_PAGE_SIZE=100`, and no
-    `MAX_PAGE_SIZE`, a list whose nested cost is `1 + limit` passes static
-    validation for `limit: $n` at 101. Sending `{"n": 150}` now rejects the
-    selected operation at cost 151; sending `{"n": 5}` remains within budget.
+    For example, with `MAX_QUERY_COST=250`, `DEFAULT_PAGE_SIZE=100`, and no
+    `MAX_PAGE_SIZE`, a list whose rows each add one nested object costs
+    `1 + 2 × limit`, so it passes static validation for `limit: $n` at 201.
+    Sending `{"n": 150}` now rejects the selected operation at cost 301;
+    sending `{"n": 5}` remains within budget.
     Explicit `limit: 150` was already rejected by static validation.
 
     A response-cache hit serves a stored response without executing a resolver;
@@ -274,17 +292,17 @@ query = parse("""
 """)
 
 report: CostReport = analyze_cost(schema.graphql_schema, query)
-print(report.total)     # estimated cost, e.g. 52
+print(report.total)     # estimated cost, e.g. 102
 print(report.max_cost)  # the configured MAX_QUERY_COST budget (or None)
 ```
 
-Note how the multiplier only bites once a list's children include a nested
-*object* field: without `posts`, `results(limit: 50) { id name }` alone would
-cost only `2` — `id` and `name` are scalar leaves (`own_cost = 0`), so the
-`50×` multiplier has nothing non-zero to multiply. Adding `posts { id title }`
-under `results` gives the multiplier an object field (`own_cost = 1`) to act
-on: `posts` costs `1`, so `results` costs `1 + 50×1 = 51`, and `categories`
-costs `1 + 1×(51 + 0) = 52`.
+Note how each requested row is weighed even when it selects only scalars:
+without `posts`, `results(limit: 50) { id name }` alone costs `1 + 50×(1 + 0) = 51`
+— `id` and `name` are scalar leaves (`own_cost = 0`), so only the row weight
+(`1`) is multiplied by `50`. Adding `posts { id title }` under `results` adds a
+nested object field (`own_cost = 1`) to every row: `posts` costs `1`, so
+`results` costs `1 + 50×(1 + 1) = 101`, and `categories` costs
+`1 + 1×(101 + 0) = 102`.
 
 `CostReport` is a `NamedTuple` with two fields:
 

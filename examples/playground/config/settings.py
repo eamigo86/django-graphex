@@ -200,10 +200,11 @@ DJANGO_GRAPHEX = {
     # extensions.cost so clients can see the estimate. None = no budget.
     #
     # Pick the budget by measuring, not guessing. Each paginated level multiplies
-    # its children by its page size, and a list with no explicit page size is
-    # charged at MAX_PAGE_SIZE (100). { posts { results(limit: 1) { id } } }
-    # costs 3 and the README's richest example costs 502. 10_000 lets every
-    # README example run and refuses three unbounded nested lists (20,302);
+    # its children and one row weight (COST_ROW_WEIGHT, default 1) by its page
+    # size, and a list with no explicit page size is charged at MAX_PAGE_SIZE
+    # (100). { posts { results(limit: 1) { id } } } costs 5 and the README's
+    # richest example costs 1,361. 10_000 lets every README example run and
+    # refuses three unbounded nested lists (1,040,402);
     # tests/test_cost_budget.py pins both. Lower it once you know what your own
     # clients send (EXPOSE_QUERY_COST shows the number).
     # Uncomment these to see cost analysis in action:
