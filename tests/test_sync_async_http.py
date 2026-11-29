@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import gc
 import inspect
 import json
 import warnings
-from types import CoroutineType, SimpleNamespace
+from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,7 +25,9 @@ from graphql import (
 )
 from graphql import execution as graphql_execution
 from graphql.execution.middleware import MiddlewareManager
+from graphql.pyutils import is_awaitable
 
+from django_graphex import views
 from django_graphex.permissions import AllowAny
 from django_graphex.views import AuthenticatedGraphQLView, BaseGraphQLView, GraphQLView
 
@@ -51,26 +53,75 @@ def _post(pathname: str, query: str) -> Any:
     )
 
 
-def _owned_coroutines(before: dict[int, Any]) -> list[Any]:
-    """Capture new test and graphql-core coroutines for response-time proof.
+@pytest.fixture
+def owned_coroutines(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[Any]]:
+    """Keep every coroutine a request creates in a test-owned list.
+
+    graphql-core passes each resolver, middleware and nested wrapper coroutine
+    through the view's awaitable predicate. The two outer wrappers returned by
+    Executor.execute_operation and execute never reach that predicate from
+    graphql-core, so their return values are recorded too. Holding these
+    references means the proof never depends on garbage collection keeping
+    the closed coroutines alive.
 
     Args:
-        before: Live coroutine references present before the request. Holding
-            them prevents identity reuse while the request runs.
+        monkeypatch: Pytest's temporary patch fixture.
 
-    Returns:
-        Newly created coroutines from this test or graphql-core execution.
+    Yields:
+        The coroutines recorded during the test.
     """
-    return [
-        value
-        for value in gc.get_objects()
-        if type(value) is CoroutineType
-        and id(value) not in before
-        and (
-            "test_sync_async_http.py" in value.cr_code.co_filename
-            or "/graphql/execution/" in value.cr_code.co_filename
-        )
-    ]
+    created: list[Any] = []
+
+    def recorded_is_awaitable(value: Any) -> bool:
+        """Record each coroutine graphql-core inspects as a possible awaitable.
+
+        Args:
+            value: A graphql-core execution value.
+
+        Returns:
+            The native awaitable predicate's answer.
+        """
+        if inspect.iscoroutine(value):
+            created.append(value)
+        return is_awaitable(value)
+
+    def recording(function: Any) -> Any:
+        """Wrap a callable so every coroutine it returns is recorded.
+
+        Args:
+            function: The execution entry to observe.
+
+        Returns:
+            A wrapper that returns the callable's unmodified value.
+        """
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            """Call the execution entry and record a returned coroutine.
+
+            Args:
+                *args: Positional arguments for the execution entry.
+                **kwargs: Keyword arguments for the execution entry.
+
+            Returns:
+                The execution entry's unmodified value.
+            """
+            value = function(*args, **kwargs)
+            if inspect.iscoroutine(value):
+                created.append(value)
+            return value
+
+        return recorded
+
+    executor = graphql_execution.Executor
+    monkeypatch.setattr(views, "is_awaitable", recorded_is_awaitable)
+    monkeypatch.setattr(views, "execute", recording(views.execute))
+    monkeypatch.setattr(
+        executor, "execute_operation", recording(executor.execute_operation)
+    )
+    yield created
+    for value in created:
+        if inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
+            value.close()
 
 
 @pytest.mark.parametrize("form", ["list", "standard_manager"])
@@ -187,13 +238,14 @@ def test_callable_object_middleware_remains_active(form: str) -> None:
 )
 @pytest.mark.parametrize("cache_active", [False, True])
 def test_async_resolver_returns_json_500_and_closes_owned_coroutines(
-    view_class: type[Any], cache_active: bool
+    view_class: type[Any], cache_active: bool, owned_coroutines: list[Any]
 ) -> None:
     """Reject async resolver work without running it or leaking coroutines.
 
     Args:
         view_class: The synchronous built-in HTTP view under test.
         cache_active: Whether enhanced response caching is configured.
+        owned_coroutines: Coroutines recorded while the request runs.
     """
     body_started: list[str] = []
 
@@ -234,7 +286,6 @@ def test_async_resolver_returns_json_500_and_closes_owned_coroutines(
     if view_class is AuthenticatedGraphQLView:
         view_options["permission_classes"] = (AllowAny,)
     urlpatterns = [path("graphql/", view_class.as_view(**view_options))]
-    captured: list[Any] = []
     try:
         with override_settings(
             ROOT_URLCONF=__name__,
@@ -243,23 +294,19 @@ def test_async_resolver_returns_json_500_and_closes_owned_coroutines(
             DJANGO_GRAPHEX={"CACHE_ACTIVE": cache_active, "CLEAN_RESPONSE": False},
         ):
             clear_url_caches()
-            before = {
-                id(value): value
-                for value in gc.get_objects()
-                if type(value) is CoroutineType
-            }
             with warnings.catch_warnings(record=True) as warning_records:
                 warnings.simplefilter("always", RuntimeWarning)
                 response = _post("/graphql/", "{ asyncValue }")
-                captured = _owned_coroutines(before)
                 assert response.status_code == 500
                 assert response["Content-Type"].startswith("application/json")
                 assert response.json() == {"errors": [{"message": _MESSAGE}]}
                 assert body_started == []
-                assert captured
+                assert async_value.__code__ in [
+                    value.cr_code for value in owned_coroutines
+                ]
                 assert all(
                     inspect.getcoroutinestate(value) == inspect.CORO_CLOSED
-                    for value in captured
+                    for value in owned_coroutines
                 )
                 assert not [
                     item
@@ -271,9 +318,6 @@ def test_async_resolver_returns_json_500_and_closes_owned_coroutines(
             assert healthy.status_code == 200
             assert healthy.json()["data"] == {"syncValue": "healthy"}
     finally:
-        for value in captured:
-            if inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
-                value.close()
         clear_url_caches()
 
 
@@ -500,12 +544,13 @@ def test_sync_middleware_keeps_borrowed_coroutine_open(prestarted: bool) -> None
     "view_class", [BaseGraphQLView, GraphQLView, AuthenticatedGraphQLView]
 )
 def test_async_middleware_is_rejected_without_running_its_body(
-    view_class: type[Any],
+    view_class: type[Any], owned_coroutines: list[Any]
 ) -> None:
     """Reject middleware coroutines while keeping public GraphQL errors public.
 
     Args:
         view_class: The synchronous built-in HTTP view under test.
+        owned_coroutines: Coroutines recorded while the request runs.
 
     Raises:
         GraphQLError: Raised by the control resolver to prove normal execution still works.
@@ -560,7 +605,6 @@ def test_async_middleware_is_rejected_without_running_its_body(
             view_class.as_view(**view_options),
         )
     ]
-    captured: list[Any] = []
     try:
         with override_settings(
             ROOT_URLCONF=__name__,
@@ -569,25 +613,18 @@ def test_async_middleware_is_rejected_without_running_its_body(
             DJANGO_GRAPHEX={"CACHE_ACTIVE": False},
         ):
             clear_url_caches()
-            before = {
-                id(value): value
-                for value in gc.get_objects()
-                if type(value) is CoroutineType
-            }
             response = _post("/graphql/", "{ value }")
-            captured = _owned_coroutines(before)
             assert response.status_code == 500
             assert response.json() == {"errors": [{"message": _MESSAGE}]}
             assert body_started == []
-            assert captured
+            assert async_middleware.__code__ in [
+                value.cr_code for value in owned_coroutines
+            ]
             assert all(
                 inspect.getcoroutinestate(value) == inspect.CORO_CLOSED
-                for value in captured
+                for value in owned_coroutines
             )
     finally:
-        for value in captured:
-            if inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
-                value.close()
         clear_url_caches()
 
 
@@ -755,11 +792,14 @@ def test_executor_exception_after_async_value_closes_owned_coroutine() -> None:
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("atomic", [False, True])
-def test_async_mutation_is_rejected_with_transaction_policy(atomic: bool) -> None:
+def test_async_mutation_is_rejected_with_transaction_policy(
+    atomic: bool, owned_coroutines: list[Any]
+) -> None:
     """Reject unstarted mutation coroutines in both transaction modes.
 
     Args:
         atomic: Whether the mutation runs inside transaction.atomic.
+        owned_coroutines: Coroutines recorded while the request runs.
     """
     body_started: list[str] = []
 
@@ -792,7 +832,6 @@ def test_async_mutation_is_rejected_with_transaction_policy(atomic: bool) -> Non
             GraphQLView.as_view(schema=SimpleNamespace(graphql_schema=schema)),
         )
     ]
-    captured: list[Any] = []
     try:
         with override_settings(
             ROOT_URLCONF=__name__,
@@ -801,22 +840,16 @@ def test_async_mutation_is_rejected_with_transaction_policy(atomic: bool) -> Non
             DJANGO_GRAPHEX={"ATOMIC_MUTATIONS": atomic, "CACHE_ACTIVE": False},
         ):
             clear_url_caches()
-            before = {
-                id(value): value
-                for value in gc.get_objects()
-                if type(value) is CoroutineType
-            }
             with warnings.catch_warnings(record=True) as warning_records:
                 warnings.simplefilter("always", RuntimeWarning)
                 response = _post("/graphql/", "mutation { value }")
-                captured = _owned_coroutines(before)
                 assert response.status_code == 500
                 assert response.json() == {"errors": [{"message": _MESSAGE}]}
                 assert body_started == []
-                assert captured
+                assert mutate.__code__ in [value.cr_code for value in owned_coroutines]
                 assert all(
                     inspect.getcoroutinestate(value) == inspect.CORO_CLOSED
-                    for value in captured
+                    for value in owned_coroutines
                 )
                 assert not [
                     item
@@ -824,7 +857,4 @@ def test_async_mutation_is_rejected_with_transaction_policy(atomic: bool) -> Non
                     if issubclass(item.category, RuntimeWarning)
                 ]
     finally:
-        for value in captured:
-            if inspect.getcoroutinestate(value) == inspect.CORO_CREATED:
-                value.close()
         clear_url_caches()
