@@ -42,3 +42,5 @@ the differences you can notice.
 
 4.3.1 is a patch release that only makes two tests deterministic. It has no
 library, behavior or requirement change, so there is nothing to migrate.
+
+After upgrading to 4.3, continue with the [4.4 upgrade guide](UPGRADE-4.4.md).

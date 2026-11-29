@@ -12,7 +12,7 @@ All notable changes to this library are documented here. The format is based on
     explains every change with before/after examples (install `django-graphex`,
     import `django_graphex`).
 
-## Unreleased
+## 4.4.0 — 2026-11-28
 
 ### Behavior changes
 
@@ -27,7 +27,17 @@ All notable changes to this library are documented here. The format is based on
   - Estimates for list queries rise, so an existing budget may need raising: measure
     your own queries with `EXPOSE_QUERY_COST` and set the budget again.
   - Set `COST_ROW_WEIGHT = 0` to restore the previous calculation. It disables row
-    weighting entirely, `Meta.complexity` included.
+    weighting entirely, `Meta.complexity` included. See
+    [Upgrading to 4.4.0](UPGRADE-4.4.md#upgrading-to-440).
+
+### Fixes and changes
+
+- Playground example: `Document.attached_file` uploads must match their extension's
+  signature on both upload paths, so a file whose content does not fit its extension
+  is refused ([#265](https://github.com/eamigo86/django-graphex/pull/265)).
+- Playground example: accounts created by `registerUser` log in at `/accounts/login/`
+  and log out with a POST to `/accounts/logout/`
+  ([#265](https://github.com/eamigo86/django-graphex/pull/265)).
 
 ## 4.3.1 — 2026-11-28
 
