@@ -10,11 +10,16 @@ schema exposes as a "DjangoUnionType" (see "blog/schema.py"). The app
 change is needed — only a migration ("make migrate" / "make reset").
 """
 
+import codecs
+import os
+
 from django.conf import settings
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.core.validators import FileExtensionValidator
 from django.db import models
+from django.db.models.fields.files import FieldFile
 
 
 class Category(models.Model):
@@ -240,6 +245,63 @@ class Attachment(models.Model):
 # --------------------------------------------------------------------------- #
 ALLOWED_UPLOAD_EXTENSIONS = ["txt", "pdf", "png", "jpg", "jpeg", "gif"]
 
+# Leading bytes each binary extension must start with. "txt" has no signature:
+# it is checked as UTF-8 text instead (see validate_upload_signature).
+_SIGNATURES = {
+    "pdf": (b"%PDF-",),
+    "png": (b"\x89PNG\r\n\x1a\n",),
+    "jpg": (b"\xff\xd8\xff",),
+    "jpeg": (b"\xff\xd8\xff",),
+    "gif": (b"GIF87a", b"GIF89a"),
+}
+_CHUNK = 64 * 1024
+
+
+def validate_upload_signature(value: FieldFile) -> None:
+    """Require an upload's content to match its file extension.
+
+    A name proves nothing: "x.png" can hold HTML. Binary types must start with
+    their format signature; "txt" must be UTF-8 text with no NUL byte. Other
+    extensions pass, since "FileExtensionValidator" already refuses them. The
+    file is read in chunks and its position is restored.
+
+    Args:
+        value: An "UploadedFile" or a stored "FieldFile".
+
+    Raises:
+        ValidationError: If the content does not match the extension.
+    """
+    ext = os.path.splitext(value.name or "")[1].lstrip(".").lower()
+    if ext != "txt" and ext not in _SIGNATURES:
+        return
+    error = ValidationError(
+        "File content does not match its .%(ext)s extension.",
+        code="invalid_content",
+        params={"ext": ext},
+    )
+    was_closed = value.closed
+    value.open()
+    try:
+        value.seek(0)
+        if ext in _SIGNATURES:
+            if not value.read(8).startswith(_SIGNATURES[ext]):
+                raise error
+            return
+        decoder = codecs.getincrementaldecoder("utf-8")()
+        try:
+            while chunk := value.read(_CHUNK):
+                if b"\x00" in chunk:
+                    raise error
+                decoder.decode(chunk)
+            decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            raise error from None
+    finally:
+        if was_closed:
+            value.close()
+        else:
+            value.seek(0)
+
 
 class Document(models.Model):
     """A simple document with a file attachment — demos both upload paths.
@@ -261,11 +323,15 @@ class Document(models.Model):
     name = models.CharField(max_length=200)
     # An allow-list, not a block-list: uploads are open to anonymous callers, so
     # only inert document and image types are accepted (no .html / .svg, which a
-    # browser would run). Both upload paths apply it.
+    # browser would run), and the content must match the extension's signature.
+    # Both upload paths apply both checks.
     attached_file = models.FileField(
         upload_to="documents/",
         blank=True,
-        validators=[FileExtensionValidator(ALLOWED_UPLOAD_EXTENSIONS)],
+        validators=[
+            FileExtensionValidator(ALLOWED_UPLOAD_EXTENSIONS),
+            validate_upload_signature,
+        ],
     )
     created = models.DateTimeField(auto_now_add=True)
 

@@ -131,6 +131,7 @@ uv run python manage.py seed --scale 2                 # doubles authors + posts
 | `/ws/graphql/` | `subscription_ws_consumer` | Native `graphql-transport-ws` WebSocket (routed in `config/asgi.py`) |
 | `/graphql/client/` | `SubscriptionClientView` | Self-contained [browser client](../subscriptions.md#browser-client-view) to try subscriptions live |
 | `/admin/` | Django admin | Log in here to authenticate your GraphiQL session |
+| `/accounts/login/` | `LoginView` | Session login for accounts made by `registerUser` (POST `/accounts/logout/` logs out) |
 
 ### Authenticating (private fields)
 
@@ -157,8 +158,14 @@ The destructive or modifying siblings are mounted under `PrivateMutation`
 2. Return to GraphiQL — it shares the session cookie.
 
 Log out of `/admin` to test the anonymous (public) behaviour again. An account
-made with `registerUser` is not staff and cannot log in anywhere here: the
-admin login accepts staff only and the playground ships no other login view.
+made with `registerUser` is not staff, so the admin refuses it. Log in at
+<http://127.0.0.1:8000/accounts/login/> instead: you land on GraphiQL with the
+session cookie, `{ me { username } }` answers your username, and
+`/graphql/secure/` stops answering 403. That route serves a schema pruned to
+the caller's permissions, so a fresh account sees only `serverTime` there
+until it is granted model permissions. Log out with the button on that page. A
+real deployment adds rate limiting and lockout to this login, which the demo
+does not.
 
 The ids in the examples (`id: 1`, `author: 1`) assume a fresh database from
 `make reset`; re-running `make seed` on existing rows creates new ids, so look
@@ -400,7 +407,9 @@ curl -s http://127.0.0.1:8000/graphql/ \
 
 The file column is an allow-list (`.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`,
 `.gif`), applied by both upload paths: an `.html` or `.svg` upload answers
-`ok: false`. While `DEBUG` is on, uploaded files are served as downloads
+`ok: false`. The content must also match its extension's signature (a real
+PNG, JPEG, GIF or PDF, or UTF-8 text for `.txt`), so a `.png` holding HTML is
+refused too. While `DEBUG` is on, uploaded files are served as downloads
 (`Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy:
 sandbox`); in production serve user uploads from a separate domain or CDN, never
 from the application's own origin.

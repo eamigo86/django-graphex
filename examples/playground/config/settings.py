@@ -54,6 +54,10 @@ TEMPLATES = [
     },
 ]
 
+LOGIN_URL = "/accounts/login/"
+LOGIN_REDIRECT_URL = "/graphql/"
+LOGOUT_REDIRECT_URL = "/graphql/"
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",

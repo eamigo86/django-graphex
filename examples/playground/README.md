@@ -530,12 +530,17 @@ cannot select `password`, `isStaff`, `isSuperuser`, groups, permissions, or
 login metadata. The public route remains available because it also hosts the
 registration demo; application user reads belong on the authenticated route.
 
-**An account made by `registerUser` cannot log in anywhere in this project.**
-It is not staff, the Django admin login accepts staff only, and the playground
-ships no other login view, so the registration demo ends at `ok: true`. To
-read `me` as a session user, log in at `/admin` as the seeded `demo` /
-`demo12345` (or as a staff user you create with `manage.py createsuperuser`, or
-as `editor` from [section 6](#6-a-schema-pruned-to-the-caller-22)).
+**An account made by `registerUser` logs in at `/accounts/login/`.** It is not
+staff, so the Django admin refuses it; the playground mounts Django's
+`LoginView` there instead (`blog/templates/registration/login.html`). Register,
+open <http://127.0.0.1:8000/accounts/login/>, sign in, and you land on GraphiQL
+with the session cookie: `{ me { username } }` answers your username and
+`/graphql/secure/` stops answering 403. `/graphql/secure/` serves a schema pruned to your permissions
+([section 6](#6-a-schema-pruned-to-the-caller-22)), so a fresh account sees
+only `serverTime` there until it is granted model permissions. Log out with the button
+on the same page (a POST to `/accounts/logout/`). The seeded `demo` / `demo12345` login at
+`/admin` still works too. A real deployment adds rate limiting and lockout to
+this login, which the demo does not.
 
 ### 1. Nested lists with all three paginators
 
@@ -934,7 +939,10 @@ two ways in — compare them side by side in `blog/schema.py`.
 **Uploads are open to anonymous callers, so the column is an allow-list.**
 `Document.attached_file` accepts only `.txt`, `.pdf`, `.png`, `.jpg`, `.jpeg`
 and `.gif` (`FileExtensionValidator`, applied by both paths); anything else —
-an `.html` or `.svg` page, say — answers `ok: false` and stores nothing. While
+an `.html` or `.svg` page, say — answers `ok: false` and stores nothing. The
+content is checked too: `validate_upload_signature` requires the leading bytes
+to match the extension (a PNG, JPEG, GIF or PDF signature) and a `.txt` to be
+UTF-8 text without NUL bytes, so a `.png` that holds HTML is refused. While
 `DEBUG` is on, `config/urls.py` serves `MEDIA_URL` through a small view that
 adds `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` and
 `Content-Security-Policy: sandbox`, so even an allowed file is a download and
@@ -1255,6 +1263,8 @@ cache leak that the 3.1 default closes.
 | `/graphql/stream` | `subscription_sse_view` | Native Server-Sent Events subscription transport |
 | `/ws/graphql/` | `subscription_ws_consumer` | Native `graphql-transport-ws` WebSocket (see `config/asgi.py`) |
 | `/graphql/client/` | `SubscriptionClientView` | Browser client for the subscription flow (WS + SSE) |
+| `/accounts/login/` | `LoginView` | Session login for accounts made by `registerUser`, then GraphiQL |
+| `/accounts/logout/` | `LogoutView` | POST-only logout |
 | `/graphql/secure/` | `AuthenticatedGraphQLView` | Authenticated user reads behind **view-level** HTTP 403, and the same schema **pruned per caller** (`PERMISSION_SCOPED_SCHEMA`, [section 6](#6-a-schema-pruned-to-the-caller-22)) |
 
 `AuthenticatedGraphQLView` rejects unauthenticated requests before any query

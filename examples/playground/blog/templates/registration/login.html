@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground login</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 24rem; margin: 3rem auto; padding: 0 1rem; }
+    .errorlist { color: #b00020; padding-left: 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Playground login</h1>
+  {% if user.is_authenticated %}
+    <p>Signed in as <strong>{{ user.get_username }}</strong>.</p>
+    <p><a href="/graphql/">GraphiQL</a> &middot; <a href="/graphql/secure/">Secure GraphiQL</a></p>
+    <form method="post" action="{% url 'logout' %}">
+      {% csrf_token %}
+      <button type="submit">Log out</button>
+    </form>
+  {% else %}
+    <form method="post">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <input type="hidden" name="next" value="{{ next }}">
+      <button type="submit">Log in</button>
+    </form>
+    <p>No account? Create one with the <code>registerUser</code> mutation.</p>
+  {% endif %}
+</body>
+</html>
