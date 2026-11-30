@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 4.5.0 — 2026-11-30
+
+No behavior changes: responses are unchanged.
 
 ### Fixes and changes
 
@@ -11,10 +13,20 @@
   not change. Other middleware, and stock middleware whose deciding method is replaced,
   always run, and the SSE and WebSocket transports still run the full chain. On the
   playground's large list query a request takes 31.7 ms instead of 45.4 ms. See
-  [Which documents run the middleware](docs/usage/security.md#which-documents-run-the-middleware).
+  [Which documents run the middleware](docs/usage/security.md#which-documents-run-the-middleware)
+  ([#273](https://github.com/eamigo86/django-graphex/pull/273)).
 - The graphql-core-speedups page is back, measured with scoping and with
   graphql-core-speedups 0.3.0, now on PyPI. See
-  [graphql-core-speedups](docs/usage/graphql-core-speedups.md).
+  [graphql-core-speedups](docs/usage/graphql-core-speedups.md)
+  ([#270](https://github.com/eamigo86/django-graphex/pull/270), [#274](https://github.com/eamigo86/django-graphex/pull/274)).
+- Plain field reads and the awaitable hook carry the `__graphql_speedups__` marker that
+  graphql-core-speedups reads, so its `FastExecutor` can read those fields natively. The
+  marked resolvers are the default resolvers of model, choices, array, range and hstore
+  fields, and the hook the HTTP views pass as `is_awaitable`. django-graphex does not
+  import graphql-core-speedups, and without it installed nothing changes
+  ([#271](https://github.com/eamigo86/django-graphex/pull/271)).
+- The test that captures an executor-owned coroutine no longer scans the garbage collector
+  ([#269](https://github.com/eamigo86/django-graphex/pull/269)).
 
 ## 4.4.0 — 2026-11-28
 
