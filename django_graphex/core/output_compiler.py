@@ -50,6 +50,7 @@ from django_graphex.core._flat_gfk_scope import (
     EFFECTIVE_GRANTS_EXT,
     FLAT_GFK_FALLBACK_EXT,
 )
+from django_graphex.core.compiler import mark_attr_read
 from django_graphex.core.scalars import (
     GdxBigInt,
     GdxDate,
@@ -415,7 +416,9 @@ def _compile_choices_enum_field(
             return root.get(_name)
         return getattr(root, _name, None)
 
-    return GraphQLField(type_=gql_type, resolve=_default_resolver)
+    return GraphQLField(
+        type_=gql_type, resolve=mark_attr_read(_default_resolver, field_name)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -546,7 +549,7 @@ def _compile_array_field(
     return {
         camel_name: GraphQLField(
             type_=GraphQLList(inner),
-            resolve=_default_resolver,
+            resolve=mark_attr_read(_default_resolver, field_name),
         )
     }
 
@@ -633,7 +636,7 @@ def _compile_range_field(field: Any) -> dict[str, GraphQLField]:
     return {
         camel_name: GraphQLField(
             type_=composite,
-            resolve=_default_resolver,
+            resolve=mark_attr_read(_default_resolver, field_name),
         )
     }
 
@@ -812,7 +815,11 @@ def _to_graphql_field(
                 return root.get(_name)
             return getattr(root, _name, None)
 
-        return {camel_name: GraphQLField(type_=GdxJSON, resolve=_hstore_resolver)}
+        return {
+            camel_name: GraphQLField(
+                type_=GdxJSON, resolve=mark_attr_read(_hstore_resolver, field_name)
+            )
+        }
 
     # --- DurationField (audit B7: every populated read returned null) ---------
     # The SDL scalar stays ``Float`` (graphene-django parity, see the
@@ -906,7 +913,7 @@ def _to_graphql_field(
 
     gql_field = GraphQLField(
         type_=gql_type,
-        resolve=_default_resolver,
+        resolve=mark_attr_read(_default_resolver, field_name),
     )
     return {camel_name: gql_field}
 

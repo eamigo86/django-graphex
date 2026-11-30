@@ -1,0 +1,160 @@
+django-graphex FastExecutor benchmark (playground, real GraphQLView)
+OS: macOS-27.2.1-arm64-arm-64bit (arm64)
+CPU: Apple M3 Max
+Python: 3.12.11
+Django: 6.0.8
+graphql-core: 3.3.2
+graphql-core-speedups: 0.1.1 (source: feat/framework-reach 6cb5a16, local wheel)
+graphql-core-speedups native extension loaded: True
+django-graphex: 4.4.0 (git 977258d)
+timing: GC enabled, 1 warm-up + 11 recorded interleaved rounds, medians
+
+query (small: one post by id):
+{ post(id: 2) { id title status } }
+
+query (large: published posts (limit 100) with author, tags and comments):
+{
+  posts(filter: { status: { exact: PUBLISHED } }) {
+    totalCount
+    results(limit: 100, ordering: "-id") {
+      id
+      title
+      status
+      author { name }
+      tags { totalCount results { name } }
+      comments {
+        totalCount
+        results(first: 2) { authorName text }
+        pageInfo(first: 2) { hasNextPage endCursor }
+      }
+    }
+  }
+}
+
+== small: one post by id | as shipped (DJANGO_GRAPHEX MIDDLEWARE) ==
+response size: 75 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+execute_field calls for one request: plain 4, FastExecutor 4
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=False; requested class=FastExecutor; class after __init__=_FallbackExecutor; middleware entries=3
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: False
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: ['no middleware']
+  field resolvers:
+    Query.post: DjangoObjectField.object_resolver (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'id']
+    PostType.title: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'title']
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'status']
+    selected fields readable natively (default resolver or marked read, no arguments): 3 of 4
+       plain: median 0.413 ms/request  min 0.400  max 0.429
+FastExecutor: median 0.406 ms/request  min 0.395  max 0.427
+ratio (plain median / FastExecutor median): 1.02x
+
+== large: published posts (limit 100) with author, tags and comments | as shipped (DJANGO_GRAPHEX MIDDLEWARE) ==
+response size: 23198 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+posts returned: 60 (totalCount 60)
+execute_field calls for one request: plain 1143, FastExecutor 1143
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=False; requested class=FastExecutor; class after __init__=_FallbackExecutor; middleware entries=3
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: False
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: ['no middleware']
+  field resolvers:
+    Query.posts: DjangoListObjectField.list_resolver (has arguments)
+    PostListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    PostListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'id']
+    PostType.title: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'title']
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'status']
+    PostType.author: _to_graphql_field.<locals>._default_resolver
+    AuthorType.name: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'name']
+    PostType.tags: DjangoNestedListObjectField.list_resolver (has arguments)
+    TagListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    TagListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    TagType.name: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'name']
+    PostType.comments: DjangoNestedListObjectField.list_resolver (has arguments)
+    CommentListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    CommentListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    CommentType.authorName: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'author_name']
+    CommentType.text: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'text']
+    CommentListType.pageInfo: CursorGraphqlPagination.get_native_page_info_field.<locals>._native_resolver (has arguments)
+    CursorPageInfo.hasNextPage: graphql-core default
+    CursorPageInfo.endCursor: graphql-core default
+    selected fields readable natively (default resolver or marked read, no arguments): 9 of 20
+       plain: median 32.661 ms/request  min 31.113  max 37.255
+FastExecutor: median 34.044 ms/request  min 31.593  max 37.802
+ratio (plain median / FastExecutor median): 0.96x
+
+== small: one post by id | middleware=[] on both views ==
+response size: 75 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+execute_field calls for one request: plain 4, FastExecutor 1
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=True; requested class=FastExecutor; class after __init__=FastExecutor; middleware entries=0
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: True
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: none
+  field resolvers:
+    Query.post: DjangoObjectField.object_resolver (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'id']
+    PostType.title: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'title']
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'status']
+    selected fields readable natively (default resolver or marked read, no arguments): 3 of 4
+       plain: median 0.376 ms/request  min 0.366  max 0.399
+FastExecutor: median 0.365 ms/request  min 0.357  max 0.379
+ratio (plain median / FastExecutor median): 1.03x
+
+== large: published posts (limit 100) with author, tags and comments | middleware=[] on both views ==
+response size: 23198 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+posts returned: 60 (totalCount 60)
+execute_field calls for one request: plain 1143, FastExecutor 483
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=True; requested class=FastExecutor; class after __init__=FastExecutor; middleware entries=0
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: True
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: none
+  field resolvers:
+    Query.posts: DjangoListObjectField.list_resolver (has arguments)
+    PostListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    PostListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'id']
+    PostType.title: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'title']
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'status']
+    PostType.author: _to_graphql_field.<locals>._default_resolver
+    AuthorType.name: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'name']
+    PostType.tags: DjangoNestedListObjectField.list_resolver (has arguments)
+    TagListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    TagListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    TagType.name: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'name']
+    PostType.comments: DjangoNestedListObjectField.list_resolver (has arguments)
+    CommentListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    CommentListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    CommentType.authorName: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'author_name']
+    CommentType.text: _to_graphql_field.<locals>._default_resolver [marked read: dict_or_getattr_none 'text']
+    CommentListType.pageInfo: CursorGraphqlPagination.get_native_page_info_field.<locals>._native_resolver (has arguments)
+    CursorPageInfo.hasNextPage: graphql-core default
+    CursorPageInfo.endCursor: graphql-core default
+    selected fields readable natively (default resolver or marked read, no arguments): 9 of 20
+       plain: median 27.578 ms/request  min 26.588  max 33.322
+FastExecutor: median 26.158 ms/request  min 25.475  max 31.366
+ratio (plain median / FastExecutor median): 1.05x
+
+summary:
+  small: one post by id | as shipped (DJANGO_GRAPHEX MIDDLEWARE): plain 0.413 ms, FastExecutor 0.406 ms, 1.02x, execute_field 4 -> 4
+  large: published posts (limit 100) with author, tags and comments | as shipped (DJANGO_GRAPHEX MIDDLEWARE): plain 32.661 ms, FastExecutor 34.044 ms, 0.96x, execute_field 1143 -> 1143
+  small: one post by id | middleware=[] on both views: plain 0.376 ms, FastExecutor 0.365 ms, 1.03x, execute_field 4 -> 1
+  large: published posts (limit 100) with author, tags and comments | middleware=[] on both views: plain 27.578 ms, FastExecutor 26.158 ms, 1.05x, execute_field 1143 -> 483
