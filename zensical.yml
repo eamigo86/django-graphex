@@ -109,7 +109,6 @@ nav:
     - Subscriptions: usage/subscriptions.md
     - Query Limits: usage/query-limits.md
     - Caching: usage/caching.md
-    - graphql-core-speedups: usage/graphql-core-speedups.md
     - Security: usage/security.md
   - Examples & Recipes:
     - Playground Project: usage/examples/playground.md

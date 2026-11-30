@@ -33,7 +33,7 @@ results/core33/*
 !results/core33/2x_strawberry.json
 !results/core33/2x_ariadne.json
 
-# The graphql-core-speedups docs page cites these recorded runs by path.
+# Recorded runs of fastexecutor_playground.py, kept as evidence for the markers.
 !results/fastexecutor/
 results/fastexecutor/*
 !results/fastexecutor/playground-speedups-*.txt
