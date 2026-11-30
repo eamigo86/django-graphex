@@ -226,6 +226,26 @@ def _selected_names(document: DocumentNode) -> tuple[set[str], set[str]]:
     return fields, directives
 
 
+def _stock(entry: Any, cls: type, *names: str) -> bool:
+    """Return whether these methods of an entry are still the ones "cls" defines.
+
+    Read through the instance, so a method replaced on a subclass or on the
+    instance itself both count as changed.
+
+    Args:
+        entry: One middleware chain entry.
+        cls: The stock middleware class.
+        *names: The method names that decide when the middleware acts.
+
+    Returns:
+        True when every named method is the stock one.
+    """
+    return all(
+        getattr(getattr(entry, name, None), "__func__", None) is getattr(cls, name)
+        for name in names
+    )
+
+
 def _may_act(
     entry: Any, schema: GraphQLSchema, fields: set[str], directives: set[str]
 ) -> bool:
@@ -243,24 +263,27 @@ def _may_act(
     Returns:
         False only when the entry provably does nothing for this document.
     """
-    cls = type(entry)
-    resolve = getattr(cls, "resolve", None)
-    if resolve is DisableIntrospectionMiddleware.resolve:
-        return not fields.isdisjoint(_INTROSPECTION_FIELDS)
-    if (
-        resolve is AuthenticatedFieldsMiddleware.resolve
-        and cls.get_protected_fields
-        is AuthenticatedFieldsMiddleware.get_protected_fields
-    ):
-        # ponytail: any-depth names over-approximate the top-level gate; a nested
-        # field sharing a protected name only keeps the middleware (still correct).
-        return not fields.isdisjoint(_protected_fields(schema))
-    if resolve is GraphQLDirectiveMiddleware.resolve:
-        registry = get_global_registry()
-        return any(
-            registry.get_directive(name) is not None
-            for name in directives - _BUILTIN_DIRECTIVES
-        )
+    try:
+        if _stock(entry, DisableIntrospectionMiddleware, "resolve"):
+            return not fields.isdisjoint(_INTROSPECTION_FIELDS)
+        if _stock(
+            entry, AuthenticatedFieldsMiddleware, "resolve", "get_protected_fields"
+        ):
+            protected = _protected_fields(schema)
+            # The gate's own "in" test, so a set of any shape reads the same way.
+            # ponytail: any-depth names over-approximate the top-level gate; a
+            # nested field sharing a protected name only keeps the middleware.
+            return any(name in protected for name in fields)
+        if _stock(entry, GraphQLDirectiveMiddleware, "resolve"):
+            registry = get_global_registry()
+            return any(
+                registry.get_directive(name) is not None
+                for name in directives - _BUILTIN_DIRECTIVES
+            )
+    except Exception:
+        # Cannot tell (a protected set the gate cannot read either): keep the
+        # middleware, so the request fails exactly where it did without scoping.
+        return True
     return True
 
 

@@ -144,6 +144,39 @@ def test_protected_fields_setting_fallback(monkeypatch: MonkeyPatch) -> None:
     assert kept("{ me }", schema=plain) == ["AuthenticatedFieldsMiddleware"]
 
 
+def test_protected_set_is_read_like_the_gate(monkeypatch: MonkeyPatch) -> None:
+    """The filter reads the protected set with the gate's own "in" test.
+
+    If this fails, a protected set the gate understands (a bare string reads as a
+    substring test) would let the filter drop the gate and serve the field.
+
+    Args:
+        monkeypatch: Sets an unreadable "PROTECTED_FIELDS" for this test only.
+    """
+    as_string = GraphQLSchema(
+        query=SCHEMA.query_type, extensions={"gdx_protected_fields": "me"}
+    )
+    assert kept("{ me }", schema=as_string) == ["AuthenticatedFieldsMiddleware"]
+    plain = GraphQLSchema(
+        query=GraphQLObjectType("Query", {"me": GraphQLField(GraphQLString)})
+    )
+    monkeypatch.setattr(security.graphql_api_settings, "PROTECTED_FIELDS", 7)
+    # The gate raises per field on a value it cannot read; the filter keeps it so
+    # the request fails exactly that way instead of before execution.
+    assert kept("{ me }", schema=plain) == ["AuthenticatedFieldsMiddleware"]
+
+
+def test_instance_override_is_kept() -> None:
+    """A method replaced on the instance counts like one overridden on a subclass.
+
+    If this fails, a gate customized per instance would be skipped on documents
+    it means to block.
+    """
+    gate = AuthenticatedFieldsMiddleware()
+    gate.get_protected_fields = lambda info: {"a"}  # type: ignore[method-assign]
+    assert kept("{ a }", [gate]) == ["AuthenticatedFieldsMiddleware"]
+
+
 def test_registered_directive_keeps_directive_middleware() -> None:
     """A registered custom directive on any field keeps the directive middleware.
 
