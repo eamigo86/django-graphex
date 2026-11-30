@@ -58,6 +58,26 @@ def _reset_cache() -> None:
 # with a stray underscore — ``phone_1`` stayed ``phone_1``.)
 
 
+def mark_attr_read(resolver: Any, name: str) -> Any:
+    """Declare that a resolver is exactly a plain attribute read.
+
+    The marker is the opt-in "__graphql_speedups__" contract of
+    graphql-core-speedups: the resolver returns "root.get(name)" for a dict
+    and "getattr(root, name, None)" otherwise, with no other effect.
+    django-graphex does not import graphql-core-speedups; an executor that
+    does not know the marker ignores it.
+
+    Args:
+        resolver: A closure of that exact shape.
+        name: The Python attribute (snake_case) the closure reads.
+
+    Returns:
+        The same resolver, marked.
+    """
+    resolver.__graphql_speedups__ = ("attr", name, "dict_or_getattr_none")
+    return resolver
+
+
 # ---------------------------------------------------------------------------
 # TypeRef → GraphQL type (wrapping)
 # ---------------------------------------------------------------------------
@@ -138,7 +158,7 @@ def _make_field_thunk(spec: TypeSpec) -> Any:
                         return root.get(_name)
                     return getattr(root, _name, None)
 
-                resolver = _default_resolver
+                resolver = mark_attr_read(_default_resolver, snake_name)
 
             gql_field = GraphQLField(
                 type_=_make_type_thunk(),

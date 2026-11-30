@@ -443,6 +443,12 @@ def _execute_synchronously(schema: Any, document: Any, options: dict[str, Any]) 
     elif isinstance(middleware, (tuple, list)):
         options["middleware"] = [observe_middleware(entry) for entry in middleware]
 
+    # True: is_awaitable is False for exact str/int/float/bool/None/list/dict/tuple
+    # and the native walk still calls this hook for every other value.
+    track_awaitable.__graphql_speedups__ = (  # type: ignore[attr-defined]
+        "is_awaitable",
+        "builtins_not_awaitable",
+    )
     options["is_awaitable"] = track_awaitable
     try:
         result = execute(schema, document, **options)
