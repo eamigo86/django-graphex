@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Generator
 
-from graphql import GraphQLError
+from graphql import (
+    DocumentNode,
+    FieldNode,
+    GraphQLError,
+    GraphQLSchema,
+    MiddlewareManager,
+)
 from graphql.execution.values import get_directive_values
 from graphql.pyutils import is_awaitable
 from graphql.type.directives import GraphQLIncludeDirective, GraphQLSkipDirective
@@ -16,10 +22,20 @@ from ._execution_state import (
     is_subscription,
 )
 from .registry import get_global_registry
+from .security import (
+    _INTROSPECTION_FIELDS,
+    AuthenticatedFieldsMiddleware,
+    DisableIntrospectionMiddleware,
+    _protected_fields,
+)
 from .settings import graphql_api_settings
 
 if TYPE_CHECKING:
     from graphql import GraphQLResolveInfo
+
+_BUILTIN_DIRECTIVES = frozenset(
+    (GraphQLIncludeDirective.name, GraphQLSkipDirective.name)
+)
 
 
 class _DirectiveAwaitable:
@@ -185,3 +201,124 @@ class GraphQLDirectiveMiddleware:
                 _charge(info, len(new_value) - before, name)
 
         return new_value
+
+
+def _selected_names(document: DocumentNode) -> tuple[set[str], set[str]]:
+    """Collect every field name and every field directive name in a document.
+
+    Operations and fragment definitions are both walked, so a field reached
+    through a fragment counts like one written inline.
+
+    Args:
+        document: The parsed GraphQL document.
+
+    Returns:
+        The field names (not aliases) and the names of the directives on fields.
+    """
+    fields: set[str] = set()
+    directives: set[str] = set()
+    pending = [
+        definition.selection_set
+        for definition in document.definitions
+        if getattr(definition, "selection_set", None)
+    ]
+    while pending:
+        for selection in pending.pop().selections:
+            if isinstance(selection, FieldNode):
+                fields.add(selection.name.value)
+                directives.update(d.name.value for d in selection.directives or ())
+            if getattr(selection, "selection_set", None):
+                pending.append(selection.selection_set)
+    return fields, directives
+
+
+def _stock(entry: Any, cls: type, *names: str) -> bool:
+    """Return whether these methods of an entry are still the ones "cls" defines.
+
+    Read through the instance, so a method replaced on a subclass or on the
+    instance itself both count as changed.
+
+    Args:
+        entry: One middleware chain entry.
+        cls: The stock middleware class.
+        *names: The method names that decide when the middleware acts.
+
+    Returns:
+        True when every named method is the stock one.
+    """
+    return all(
+        getattr(getattr(entry, name, None), "__func__", None) is getattr(cls, name)
+        for name in names
+    )
+
+
+def _may_act(
+    entry: Any, schema: GraphQLSchema, fields: set[str], directives: set[str]
+) -> bool:
+    """Return whether a middleware entry can act on a document with these names.
+
+    Only the stock middleware can be dropped, and only while the methods that
+    decide WHEN they act are the stock ones; anything else always runs.
+
+    Args:
+        entry: One middleware chain entry.
+        schema: The executed schema.
+        fields: Every field name the document selects.
+        directives: Every directive name on a field of the document.
+
+    Returns:
+        False only when the entry provably does nothing for this document.
+    """
+    try:
+        if _stock(entry, DisableIntrospectionMiddleware, "resolve"):
+            return not fields.isdisjoint(_INTROSPECTION_FIELDS)
+        if _stock(
+            entry, AuthenticatedFieldsMiddleware, "resolve", "get_protected_fields"
+        ):
+            protected = _protected_fields(schema)
+            # The gate's own "in" test, so a set of any shape reads the same way.
+            # ponytail: any-depth names over-approximate the top-level gate; a
+            # nested field sharing a protected name only keeps the middleware.
+            return any(name in protected for name in fields)
+        if _stock(entry, GraphQLDirectiveMiddleware, "resolve"):
+            registry = get_global_registry()
+            return any(
+                registry.get_directive(name) is not None
+                for name in directives - _BUILTIN_DIRECTIVES
+            )
+    except Exception:
+        # Cannot tell (a protected set the gate cannot read either): keep the
+        # middleware, so the request fails exactly where it did without scoping.
+        return True
+    return True
+
+
+def middleware_for_document(
+    middleware: Any, schema: GraphQLSchema, document: DocumentNode
+) -> Any:
+    """Return the middleware chain without the stock entries this document cannot use.
+
+    graphql-core wraps EVERY field resolution in every middleware, but the stock
+    gates act only on "__schema" / "__type", on protected top-level fields and
+    on fields carrying a registered custom directive. A document selecting none
+    of those runs without them, which is also what lets an alternative executor
+    take a middleware-free path. Every other entry, and the chain order, is kept.
+
+    Args:
+        middleware: The chain execution would get: a list or tuple, a
+            "MiddlewareManager", or None.
+        schema: The executed schema.
+        document: The parsed, validated document.
+
+    Returns:
+        A filtered list; or the input itself when it is None or a
+        "MiddlewareManager" subclass, whose behavior cannot be seen from here.
+    """
+    if type(middleware) is MiddlewareManager:
+        chain = middleware.middlewares
+    elif isinstance(middleware, (list, tuple)):
+        chain = middleware
+    else:
+        return middleware
+    fields, directives = _selected_names(document)
+    return [entry for entry in chain if _may_act(entry, schema, fields, directives)]

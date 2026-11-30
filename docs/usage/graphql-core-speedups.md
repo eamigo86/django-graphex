@@ -1,0 +1,223 @@
+# graphql-core-speedups
+
+[graphql-core-speedups](https://eamigo86.github.io/graphql-core-speedups/) is an optional Rust
+accelerator for graphql-core execution, from the author of django-graphex. Its `FastExecutor` is a
+drop-in executor class. Where it can, it completes a field natively in Rust; everything else runs
+graphql-core's own code, so `data` and `errors` stay identical.
+
+This page measures what it adds on django-graphex's playground, next to a change in django-graphex
+itself that every project gets without installing anything: the HTTP views now run the bundled
+GraphQL middleware only on documents it can act on.
+
+!!! warning "Needs graphql-core-speedups 0.3.0, which is not on PyPI yet"
+    The gains below need graphql-core-speedups **0.3.0**, which is unreleased. PyPI has only
+    **0.1.0**, and with it `FastExecutor` never takes its native path on django-graphex:
+
+    - it cannot read the marks django-graphex sets on its plain field reads (0.2.0 and later read
+      them);
+    - it does not call custom resolvers natively (0.3.0 does).
+
+    The marks themselves ([#271](https://github.com/eamigo86/django-graphex/pull/271)) are merged
+    but not in a django-graphex release yet.
+
+## Results on the playground project
+
+The views serve the [playground project](examples/playground.md) through the real `GraphQLView`:
+its settings, its schema with the three `DJANGO_GRAPHEX["MIDDLEWARE"]` entries, and its `seed`
+data, posted as JSON by an anonymous user. The large query lists the 60 published posts with
+author, tags and their first two comments (23,198 bytes, 1,143 field resolutions). The small one
+reads three fields of one post.
+
+Each row is the median time per request, and the ratio is against the first row. "Before scoping"
+is the view handing graphql-core the whole middleware chain, as django-graphex did until now.
+"Scoped" is the current view. `middleware=[]` is the floor, with no middleware at all.
+
+| Large query | Plain graphql-core | With `FastExecutor` |
+| --- | ---: | ---: |
+| Before scoping | 45.39 ms (1.00×) | 45.49 ms (1.00×) |
+| **Scoped (current)** | **31.72 ms (1.43×)** | **28.77 ms (1.58×)** |
+| `middleware=[]` | 31.87 ms (1.42×) | 29.27 ms (1.55×) |
+
+| Small query | Plain graphql-core | With `FastExecutor` |
+| --- | ---: | ---: |
+| Before scoping | 0.493 ms | 0.500 ms |
+| **Scoped (current)** | **0.459 ms** | **0.459 ms** |
+| `middleware=[]` | 0.464 ms | 0.442 ms |
+
+Where each part of the gain comes from:
+
+- **Scoping alone gives 1.43× on the large query** (45.39 → 31.72 ms), and every project gets it
+  without installing graphql-core-speedups. It is as fast as `middleware=[]`, yet keeps every gate
+  where it can act.
+- **`FastExecutor` adds about 1.10× on top** (31.72 → 28.77 ms), for 1.58× against the view
+  before scoping.
+- **Before scoping, `FastExecutor` gained nothing (1.00×).** The bundled middleware ran on every
+  document, and any middleware keeps `FastExecutor` on graphql-core's path. Scoped, the recorded
+  diagnosis shows the native path taken (`_fast=True`, no failing condition) on both queries.
+- **On the small query, scoping saves about 7 %** (0.493 → 0.459 ms), and `FastExecutor` adds
+  nothing.
+
+Most of the large request is still the same Python code with or without `FastExecutor`: the SQL
+queries, the relation and pagination resolvers, and the view. The library speeds up graphql-core's
+per-field work around them. For why each framework gains or not, see
+[its per-case explanation](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#why-each-case-gains-or-not).
+
+How it was measured:
+
+- **Script:**
+  [`benchmarks/middleware_cost.py`](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/middleware_cost.py).
+- **Recorded output:**
+  [`benchmarks/results/middleware-cost/playground.txt`](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground.txt).
+- **Method:** all arms ran interleaved in one process, with GC enabled: 1 warm-up round and 21
+  recorded rounds, medians. Every arm returned a byte-identical response before timing.
+  "Before scoping" is the same view with the scoping step replaced by the identity.
+- **Environment:** Apple M3 Max, CPython 3.14.0, Django 6.0.8, graphql-core 3.3.2,
+  graphql-core-speedups 0.3.0 built from its `main` branch.
+- **Variance:** absolute times drift between runs, the ratios much less. Two earlier runs on the
+  same machine
+  ([run 1](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-cfacad2-run1.txt),
+  [run 2](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-cfacad2-run2.txt))
+  had the large query at 49.07 and 52.43 ms before scoping. Scoped, they gave 1.55× and 1.56×;
+  with `FastExecutor`, 1.70× and 1.71×.
+
+To reproduce, generate the playground's migrations, then run the script with a graphql-core-speedups
+build (here, a local checkout of its repository):
+
+```bash
+uv run --frozen python examples/playground/manage.py makemigrations blog
+uv run --frozen --with path/to/graphql-core-speedups python benchmarks/middleware_cost.py
+```
+
+## Where the middleware cost went
+
+The same script first times the middleware chains on the large query, with plain graphql-core
+(same recorded file):
+
+| Chain | Median | vs no middleware |
+| --- | ---: | ---: |
+| None (`middleware=[]`) | 32.99 ms | — |
+| The playground's three | 46.79 ms | +13.80 ms |
+| The same three, without the view's observer | 35.13 ms | +2.14 ms |
+| One at a time: introspection, authenticated fields, directives | 36.77 / 36.39 / 36.15 ms | +3.8 / +3.4 / +3.2 ms |
+| One at a time, without the observer | 32.47 / 32.59 / 33.36 ms | −0.5 / −0.4 / +0.4 ms |
+
+- **The middleware themselves are cheap.** All three together cost about 2 ms, and each alone is
+  within noise of zero.
+- **Most of the cost (84 to 88 % across the runs) was the view's coroutine observer.**
+  - To refuse async resolvers cleanly, the HTTP view wraps each middleware in a per-request
+    observer.
+  - On every field call, for every middleware, the observer allocates a closure and inspects the
+    next callable.
+  - That is about 3.4 µs per field and middleware, 1,143 times over.
+  - "Without the observer" runs the same middleware in a `MiddlewareManager` subclass, which the
+    view does not wrap.
+
+Scoping removes both costs at once on documents that need no gate. Which middleware runs for which
+document, what always runs, and what is not scoped is described in
+[Which documents run the middleware](security.md#which-documents-run-the-middleware). In short:
+
+- the introspection gate runs only for `__schema` or `__type`;
+- the authentication gate runs only for a private field name;
+- the directive middleware runs only for a custom directive.
+
+## Enable it
+
+Until 0.3.0 is on PyPI, install it from the repository's `main` branch. That compiles the
+extension, so it needs a [Rust toolchain](https://rustup.rs):
+
+```bash
+pip install "graphql-core-speedups @ git+https://github.com/eamigo86/graphql-core-speedups@main"
+```
+
+Once 0.3.0 is released, `pip install "graphql-core-speedups>=0.3.0"` installs a prebuilt wheel.
+It needs Python 3.12 or later and accepts `graphql-core>=3.3.1,<3.4`. It takes its native path only
+on the graphql-core releases it is tested against (3.3.1 and 3.3.2), and falls back to plain
+graphql-core on any other.
+
+Then pass the executor to the view in `urls.py`:
+
+```python
+from django.urls import path
+from django_graphex.views import GraphQLView
+from graphql_core_speedups import FastExecutor
+
+from myapp.schema import schema
+
+urlpatterns = [
+    path("graphql/", GraphQLView.as_view(schema=schema, executor_class=FastExecutor)),
+]
+```
+
+`executor_class` is the view's [custom execution backend](views.md#custom-execution-backend)
+argument. It works the same on `AuthenticatedGraphQLView`, or as an `executor_class` class attribute
+on your own view subclass.
+
+- **No setting selects the executor.** There is no `DJANGO_GRAPHEX` key for it: set
+  `executor_class` on each view that should use it.
+- **There is no async HTTP view.** All built-in HTTP views
+  [execute synchronously](views.md#custom-execution-backend). `FastExecutor` only ever runs
+  synchronous execution here, which is also the only kind it accelerates.
+- **Subscriptions are not affected.** The WebSocket and SSE transports build graphql-core's own
+  executor; the view's `executor_class` does not reach them.
+- **If the extension cannot be loaded,** graphql-core-speedups warns and `FastExecutor` runs plain
+  graphql-core, so the view keeps working.
+
+!!! danger "Not with graphql-core-speedups 0.1.0 and `MAX_QUERY_COST`"
+    With [`MAX_QUERY_COST`](query-limits.md) set, `GraphQLView` builds a new cost-checked executor
+    class on top of the one you pass, for every request. graphql-core-speedups 0.1.0 caches per
+    executor class and never drops an entry, so the process's memory grows with every request.
+    0.2.0 fixed this, so 0.3.0 is safe. With 0.1.0, leave `MAX_QUERY_COST` unset on views that use
+    `FastExecutor`.
+
+## What the native path needs
+
+`FastExecutor` completes a field natively only when the execution is synchronous with an
+`is_awaitable` hook it accepts, and when no middleware runs for the document.
+
+1. **Plain field reads are marked.**
+   - django-graphex compiles every model field with its own resolver closure, which reads the
+     Python attribute (`view_count`) where graphql-core's default resolver would read the GraphQL
+     name (`viewCount`).
+   - The closures that only read an attribute carry
+     `__graphql_speedups__ = ("attr", "<attribute>", "dict_or_getattr_none")`. These are model
+     scalars, choices enums, `ArrayField`, `RangeField`, `HStoreField`, and compiled object types
+     without a custom resolver.
+   - Resolvers that convert a value or query the database stay unmarked, and graphql-core-speedups
+     0.3.0 calls them from its native walk.
+2. **The view's `is_awaitable` hook is marked.** It carries
+   `("is_awaitable", "builtins_not_awaitable")`. The native walk skips it for plain builtins and
+   still calls it for every other value, so async resolvers get the same HTTP 500.
+3. **No middleware runs for the document.** With scoping, that is every document that selects no
+   introspection field, no private field and no custom directive. A document that needs a gate runs
+   it and stays on graphql-core's path, as before. Your own middleware, if any, keeps every document
+   there.
+
+django-graphex does not import graphql-core-speedups. An executor that does not read these marks
+ignores them.
+
+## Limits
+
+- **A document that needs a gate still pays for it.** It pays the middleware and the observer on
+  every field, and `FastExecutor` stays on graphql-core's path. Examples are an introspection
+  query, a logged-in user's private fields, or a custom directive.
+- **Subscriptions are not scoped.** The SSE and WebSocket transports run the full chain.
+- **Small queries gain little.** Scoping saves about 7 % on the small query, and `FastExecutor`
+  adds nothing measurable there.
+- **One machine.** All numbers come from one Apple M3 Max laptop. Measure your own queries before
+  relying on them.
+
+## Why a separate library
+
+graphql-core-speedups is not part of django-graphex. The reasons come from its design document,
+[RFC 0001](https://eamigo86.github.io/graphql-core-speedups/rfc/0001-graphql-core-accelerator/):
+
+- **graphql-core stays pure Python.** Its maintainers want it usable without compiled dependencies
+  ([graphql-core#143](https://github.com/graphql-python/graphql-core/issues/143)), so the
+  accelerator is an optional package next to graphql-core.
+- **It is compiled code.** It is written in Rust with PyO3 and maturin, and ships `abi3` wheels. As
+  an optional package, it leaves django-graphex a pure-Python package: only projects that opt in
+  install a compiled wheel.
+- **It is not Django-specific.** It plugs into graphql-core's `executor_class`, which plain
+  graphql-core, Ariadne, Strawberry and django-graphex all pass through.
+- **It is tied to graphql-core internals.** It has to follow graphql-core's releases, not
+  django-graphex's, and falls back to plain graphql-core on a release it was not tested against.

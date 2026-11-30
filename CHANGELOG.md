@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixes and changes
+
+- The HTTP views run the bundled GraphQL middleware only on documents it can act on.
+  `DisableIntrospectionMiddleware` runs for documents that select `__schema` or `__type`,
+  `AuthenticatedFieldsMiddleware` for documents that select a private field name, and
+  `GraphQLDirectiveMiddleware` for documents that use a custom directive. Responses do
+  not change. Other middleware, and stock middleware whose deciding method is replaced,
+  always run, and the SSE and WebSocket transports still run the full chain. On the
+  playground's large list query a request takes 31.7 ms instead of 45.4 ms. See
+  [Which documents run the middleware](docs/usage/security.md#which-documents-run-the-middleware).
+- The graphql-core-speedups page is back, measured with scoping and with
+  graphql-core-speedups 0.3.0 (not on PyPI yet). See
+  [graphql-core-speedups](docs/usage/graphql-core-speedups.md).
+
 ## 4.4.0 — 2026-11-28
 
 ### Behavior changes

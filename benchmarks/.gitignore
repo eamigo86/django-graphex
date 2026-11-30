@@ -38,6 +38,11 @@ results/core33/*
 results/fastexecutor/*
 !results/fastexecutor/playground-speedups-*.txt
 
+# The graphql-core-speedups docs page cites these recorded runs of middleware_cost.py by path.
+!results/middleware-cost/
+results/middleware-cost/*
+!results/middleware-cost/playground*.txt
+
 # Ad-hoc profiler scripts and dumps (written against a point-in-time code
 # state; not part of the documented benchmark contract)
 profiles/
