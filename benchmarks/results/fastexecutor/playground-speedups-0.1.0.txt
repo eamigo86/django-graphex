@@ -1,0 +1,89 @@
+django-graphex FastExecutor benchmark (playground, real GraphQLView)
+OS: macOS-27.2.1-arm64-arm-64bit (arm64)
+CPU: Apple M3 Max
+Python: 3.12.11
+Django: 6.0.8
+graphql-core: 3.3.2
+graphql-core-speedups: 0.1.0
+graphql-core-speedups native extension loaded: True
+django-graphex: 4.4.0 (git db678e1)
+timing: GC enabled, 1 warm-up + 11 recorded interleaved rounds, medians
+
+== small: one post by id ==
+query:
+{ post(id: 2) { id title status } }
+response size: 75 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=False; requested class=FastExecutor; class after __init__=_FallbackExecutor; middleware entries=3
+        is_awaitable is the sync sentinel: False
+        no middleware: False
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: ['is_awaitable is the sync sentinel', 'no middleware']
+  field resolvers:
+    Query.post: DjangoObjectField.object_resolver (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver
+    PostType.title: _to_graphql_field.<locals>._default_resolver
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver
+    selected fields on graphql-core's default resolver: 0 of 4
+       plain: median 0.446 ms/request  min 0.437  max 0.457
+FastExecutor: median 0.446 ms/request  min 0.439  max 0.492
+ratio (plain median / FastExecutor median): 1.00x
+
+== large: published posts (limit 100) with author, tags and comments ==
+query:
+{
+  posts(filter: { status: { exact: PUBLISHED } }) {
+    totalCount
+    results(limit: 100, ordering: "-id") {
+      id
+      title
+      status
+      author { name }
+      tags { totalCount results { name } }
+      comments {
+        totalCount
+        results(first: 2) { authorName text }
+        pageInfo(first: 2) { hasNextPage endCursor }
+      }
+    }
+  }
+}
+response size: 23198 bytes; identical results: True (byte-identical), JSON-equal: True, status 200, no errors
+posts returned: 60 (totalCount 60)
+native diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=False; requested class=FastExecutor; class after __init__=_FallbackExecutor; middleware entries=3
+        is_awaitable is the sync sentinel: False
+        no middleware: False
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: ['is_awaitable is the sync sentinel', 'no middleware']
+  field resolvers:
+    Query.posts: DjangoListObjectField.list_resolver (has arguments)
+    PostListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    PostListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    PostType.id: _to_graphql_field.<locals>._default_resolver
+    PostType.title: _to_graphql_field.<locals>._default_resolver
+    PostType.status: _compile_choices_enum_field.<locals>._default_resolver
+    PostType.author: _to_graphql_field.<locals>._default_resolver
+    AuthorType.name: _to_graphql_field.<locals>._default_resolver
+    PostType.tags: DjangoNestedListObjectField.list_resolver (has arguments)
+    TagListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    TagListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    TagType.name: _to_graphql_field.<locals>._default_resolver
+    PostType.comments: DjangoNestedListObjectField.list_resolver (has arguments)
+    CommentListType.totalCount: _make_list_fields_thunk_for.<locals>._thunk.<locals>._total_count_resolve
+    CommentListType.results: NativePaginationField.wrap_resolve.<locals>._resolve (has arguments)
+    CommentType.authorName: _to_graphql_field.<locals>._default_resolver
+    CommentType.text: _to_graphql_field.<locals>._default_resolver
+    CommentListType.pageInfo: CursorGraphqlPagination.get_native_page_info_field.<locals>._native_resolver (has arguments)
+    CursorPageInfo.hasNextPage: graphql-core default
+    CursorPageInfo.endCursor: graphql-core default
+    selected fields on graphql-core's default resolver: 2 of 20
+       plain: median 35.627 ms/request  min 35.142  max 40.147
+FastExecutor: median 35.835 ms/request  min 35.256  max 40.308
+ratio (plain median / FastExecutor median): 0.99x
