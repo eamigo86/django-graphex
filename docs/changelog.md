@@ -27,6 +27,13 @@ All notable changes to this library are documented here. The format is based on
   each other's spread
   ([before](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c86cf43.txt),
   [after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c542874.txt)).
+- The SSE and WebSocket transports run the bundled GraphQL middleware only on documents it can
+  act on, like the HTTP views, on the subscribe entry and on every delivered event. They use the
+  operation's own document. Responses and errors do not change: an anonymous subscriber to a
+  private field is still refused, and a document that selects `__schema`, a private field or a
+  custom directive still runs the matching middleware. Other middleware, stock middleware
+  whose deciding method is replaced, and a manager subclass always run. See
+  [Which documents run the middleware](usage/security.md#which-documents-run-the-middleware).
 
 ## 4.5.0 — 2026-11-30
 

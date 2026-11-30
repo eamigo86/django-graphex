@@ -77,7 +77,12 @@ from ...security import (
     mark_client_errors,
 )
 from ...settings import graphql_api_settings
-from ..streaming import SubscriptionSpec, build_middleware_manager, drive_subscription
+from ..streaming import (
+    SubscriptionSpec,
+    build_middleware_manager,
+    drive_subscription,
+    scope_middleware,
+)
 from . import (
     OPERATION_NOT_SUPPORTED,
     _is_too_deep,
@@ -544,6 +549,8 @@ def subscription_sse_view(
             )
 
         context = TransportContext(request)
+        # The same scoping the HTTP views apply, on the document that executes.
+        context.middleware = scope_middleware(context.middleware, conn_schema, document)
         # Validate timing before returning HTTP 200; the generator cannot
         # change the status if a malformed setting is discovered later.
         heartbeat_enabled = graphql_api_settings.SSE_HEARTBEAT_ENABLED

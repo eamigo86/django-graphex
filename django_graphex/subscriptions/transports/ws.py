@@ -90,7 +90,12 @@ from ...security import (
     mark_client_errors,
 )
 from ...settings import graphql_api_settings
-from ..streaming import SubscriptionSpec, build_middleware_manager, drive_subscription
+from ..streaming import (
+    SubscriptionSpec,
+    build_middleware_manager,
+    drive_subscription,
+    scope_middleware,
+)
 from . import (
     OPERATION_NOT_SUPPORTED,
     _is_too_deep,
@@ -735,6 +740,10 @@ def subscription_ws_consumer(
 
             # Per-connection schema (provider wins, resolved once via scope user).
             conn_schema = await self._resolve_schema()
+            # The same scoping the HTTP views apply, on the document that executes.
+            context.middleware = scope_middleware(
+                context.middleware, conn_schema, document
+            )
 
             # Subscription-less (fully-pruned) schema short-circuit: a per-user
             # pruned schema whose Subscription root is None would make graphql-core
