@@ -39,8 +39,14 @@ urlpatterns = [
 
 `executor_class` is the view's [custom execution backend](views.md#custom-execution-backend)
 argument, so it works the same on `AuthenticatedGraphQLView`, or as an `executor_class` class
-attribute on your own view subclass. With `MAX_QUERY_COST` set, `GraphQLView` builds its cost-checked
-executor on top of the class you pass, so `FastExecutor` stays in place.
+attribute on your own view subclass.
+
+!!! danger "Do not combine `FastExecutor` with `MAX_QUERY_COST` yet"
+    With [`MAX_QUERY_COST`](query-limits.md) set, `GraphQLView` builds a new cost-checked executor
+    class on top of the class you pass, for every request. graphql-core-speedups 0.1.0 caches
+    per executor class and never drops an entry, so that cache grows with every request and the
+    process's memory grows with it. Until graphql-core-speedups fixes this, leave `MAX_QUERY_COST`
+    unset on views that use `FastExecutor`.
 
 ### Settings and async views
 
