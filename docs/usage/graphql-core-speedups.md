@@ -9,9 +9,9 @@ This page measures what it adds on django-graphex's playground, next to a change
 itself that every project gets without installing anything: the HTTP views now run the bundled
 GraphQL middleware only on documents it can act on.
 
-!!! warning "Needs graphql-core-speedups 0.3.0, which is not on PyPI yet"
-    The gains below need graphql-core-speedups **0.3.0**, which is unreleased. PyPI has only
-    **0.1.0**, and with it `FastExecutor` never takes its native path on django-graphex:
+!!! note "Needs graphql-core-speedups 0.3.0 or later"
+    The gains below need graphql-core-speedups **0.3.0** or later. With 0.1.0, `FastExecutor` never
+    takes its native path on django-graphex:
 
     - it cannot read the marks django-graphex sets on its plain field reads (0.2.0 and later read
       them);
@@ -122,15 +122,15 @@ document, what always runs, and what is not scoped is described in
 
 ## Enable it
 
-Until 0.3.0 is on PyPI, install it from the repository's `main` branch. That compiles the
-extension, so it needs a [Rust toolchain](https://rustup.rs):
+Install it from PyPI. Prebuilt wheels cover Linux (x86-64, aarch64), macOS and Windows, so no Rust
+toolchain is needed:
 
 ```bash
-pip install "graphql-core-speedups @ git+https://github.com/eamigo86/graphql-core-speedups@main"
+pip install "graphql-core-speedups>=0.3.0"
 ```
 
-Once 0.3.0 is released, `pip install "graphql-core-speedups>=0.3.0"` installs a prebuilt wheel.
-It needs Python 3.12 or later and accepts `graphql-core>=3.3.1,<3.4`. It takes its native path only
+It supports Python 3.10 and later, so it covers every Python django-graphex supports; on 3.12 and
+newer pip installs its `cp312-abi3` wheel. It accepts `graphql-core>=3.3.1,<3.4`. It takes its native path only
 on the graphql-core releases it is tested against (3.3.1 and 3.3.2), and falls back to plain
 graphql-core on any other.
 
