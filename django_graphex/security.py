@@ -271,18 +271,7 @@ class AuthenticatedFieldsMiddleware:
         Returns:
             The collection of protected top-level field names (a set/frozenset).
         """
-        schema = getattr(info, "schema", None)
-        # 1) Native canonical location: schema.extensions['gdx_protected_fields'].
-        extensions = getattr(schema, "extensions", None) or {}
-        from_extensions = extensions.get("gdx_protected_fields")
-        if from_extensions is not None:
-            return from_extensions
-        # 2) Legacy attribute (graphene path / dual-backend fallback).
-        attached = getattr(schema, "_gde_protected_fields", None)
-        if attached is not None:
-            return attached
-        # 3) Settings fallback.
-        return set(graphql_api_settings.PROTECTED_FIELDS or ())
+        return _protected_fields(getattr(info, "schema", None))
 
     def get_error_extensions(
         self, info: GraphQLResolveInfo, user: Any
@@ -300,6 +289,31 @@ class AuthenticatedFieldsMiddleware:
             The "extensions" mapping attached to the raised "GraphQLError".
         """
         return {"code": "UNAUTHENTICATED", "status_code": 401}
+
+
+def _protected_fields(schema: Any) -> Any:
+    """Return the protected top-level field names a schema declares.
+
+    The stock "AuthenticatedFieldsMiddleware.get_protected_fields" order, readable
+    without a resolve info so the set can be checked before execution.
+
+    Args:
+        schema: The executed schema.
+
+    Returns:
+        The collection of protected top-level field names (a set/frozenset).
+    """
+    # 1) Native canonical location: schema.extensions['gdx_protected_fields'].
+    extensions = getattr(schema, "extensions", None) or {}
+    from_extensions = extensions.get("gdx_protected_fields")
+    if from_extensions is not None:
+        return from_extensions
+    # 2) Legacy attribute (graphene path / dual-backend fallback).
+    attached = getattr(schema, "_gde_protected_fields", None)
+    if attached is not None:
+        return attached
+    # 3) Settings fallback.
+    return set(graphql_api_settings.PROTECTED_FIELDS or ())
 
 
 def introspection_disabled(middleware: Any = None) -> bool:

@@ -65,6 +65,7 @@ from ._script_escape import escape_for_script
 from .core._flat_gfk_scope import signature_grants
 from .core.permission_signature_cache import permission_signature, pruned_schema_for
 from .cost import CostLimitValidationRule, analyze_cost
+from .middleware import middleware_for_document
 from .permissions import IsAuthenticated
 from .security import (
     CLIENT_ERROR_ATTR,
@@ -1899,7 +1900,9 @@ class BaseGraphQLView(View):
                 "context_value": context,
                 "variable_values": variables,
                 "operation_name": operation_name,
-                "middleware": middleware,
+                # Only the execution chain is narrowed: suggestion hiding and error
+                # formatting keep reading the configured one.
+                "middleware": middleware_for_document(middleware, schema, document),
             }
             if _EXECUTE_SUPPORTS_HIDE_SUGGESTIONS:
                 execute_options["hide_suggestions"] = hide_suggestions
