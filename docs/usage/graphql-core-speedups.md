@@ -9,8 +9,9 @@ published on [PyPI](https://pypi.org/project/graphql-core-speedups/).
 !!! warning "No speed-up with the released graphql-core-speedups yet"
     With graphql-core-speedups 0.1.0, the released version, `FastExecutor` never takes its native
     path on django-graphex: every query returns the same result at the same speed. django-graphex
-    now marks its plain field reads for graphql-core-speedups, and an unreleased build that reads
-    those marks does take the native path on views without middleware. See the
+    now marks its plain field reads for graphql-core-speedups. Unreleased builds that read those
+    marks take the native path, but only on views without middleware: the playground's
+    `DJANGO_GRAPHEX["MIDDLEWARE"]`, as shipped, disables it. See the
     [results on the playground](#results-on-the-playground-project) and
     [what keeps the native path off](#what-keeps-the-native-path-off).
 
@@ -95,8 +96,8 @@ data, through the real `GraphQLView` (a JSON `POST` from an anonymous user). Wit
 only difference is `executor_class=FastExecutor`, and both views returned byte-identical responses
 before timing. Times are medians per request. The ratio is the median without divided by the median
 with, so below 1.00× means `FastExecutor` was slower. Both variants ran interleaved in one process
-with GC enabled: 1 warm-up round and 11 recorded rounds. All runs: graphql-core 3.3.2, Django 6.0.8,
-CPython 3.12.11 on an Apple M3 Max.
+with GC enabled: 1 warm-up round and 11 recorded rounds. All runs: graphql-core 3.3.2 and Django
+6.0.8 on an Apple M3 Max, with CPython 3.12.11 unless a section says otherwise.
 
 ### graphql-core-speedups 0.1.0
 
@@ -152,6 +153,61 @@ The recorded output is
 and the script is
 [`benchmarks/fastexecutor_playground.py`](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/fastexecutor_playground.py).
 
+### graphql-core-speedups `feat/native-resolvers` (unreleased 0.3.0)
+
+The unreleased graphql-core-speedups 0.3.0: branch `feat/native-resolvers`, built from its working
+tree at commit `d62696c`. Its native walk also calls custom resolvers itself, so on a view without
+middleware graphql-core's per-field step runs only for the root field. django-graphex is this
+repository at `b2da6d0`, with the marks. This run used CPython 3.14.0; the queries and middleware
+variants are the same as above.
+
+| Query | Middleware | Without | With `FastExecutor` | Ratio | `execute_field` calls | Native path |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Small: one post by id | as shipped | 0.424 ms | 0.420 ms | 1.01× | 4 → 4 | no |
+| Large: 60 published posts | as shipped | 42.735 ms | 43.512 ms | 0.98× | 1,143 → 1,143 | no |
+| Small: one post by id | `middleware=[]` | 0.390 ms | 0.385 ms | 1.01× | 4 → 1 | yes |
+| Large: 60 published posts | `middleware=[]` | 29.774 ms | 27.031 ms | 1.10× | 1,143 → 1 | yes |
+
+**The playground's shipped `MIDDLEWARE` disables the native path.** With its three
+`DJANGO_GRAPHEX["MIDDLEWARE"]` entries, `FastExecutor` turns into graphql-core's own executor on
+every request, so both columns run graphql-core's code. The recorded diagnosis names the only
+failing condition: `no middleware`. With `middleware=[]`, the large query is about 2.7 ms faster
+(29.8 ms → 27.0 ms). The resolvers, the SQL queries and the view still run the same Python code; the
+gain is graphql-core's per-field work around them.
+
+To reproduce, pass a build of that commit:
+
+```bash
+BENCH_SPEEDUPS_SOURCE="feat/native-resolvers d62696c" BENCH_SPEEDUPS_LABEL=native-resolvers-d62696c \
+  uv run --frozen --with path/to/graphql-core-speedups python benchmarks/fastexecutor_playground.py
+```
+
+graphql-core-speedups' benchmark harness ran the script and captured its output, which is
+[`playground-speedups-native-resolvers-d62696c.txt`](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/fastexecutor/playground-speedups-native-resolvers-d62696c.txt).
+
+#### A model schema, measured by graphql-core-speedups
+
+graphql-core-speedups' own framework benchmark serves a schema over `Person` and `Pet` models (5,000
+persons in in-memory SQLite) through the real `GraphQLView`, with default settings and
+`middleware=[]`. Each person comes with its address, job, partner, school and pets. It ran the same
+0.3.0 build against django-graphex 4.4.0 from PyPI and against this repository with the marks
+(`b2da6d0`): CPython 3.12.11, Django 6.1.3, 21 interleaved rounds, medians, identical responses.
+
+| Query | django-graphex | Without | With `FastExecutor` | Ratio | `execute_field` calls | Native path |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `large`: the `people` list | 4.4.0 | 8.486 ms | 8.439 ms | 1.006× | 2,002 → 2,002 | no |
+| `large`: the `people` list | with the marks | 8.336 ms | 5.072 ms | 1.644× | 2,002 → 1 | yes |
+| `small`: one person by id | 4.4.0 | 1.331 ms | 1.337 ms | 0.996× | 21 → 21 | no |
+| `small`: one person by id | with the marks | 1.304 ms | 1.257 ms | 1.037× | 21 → 1 | yes |
+| `mixed`: `large` with custom `name` resolvers | 4.4.0 | 8.510 ms | 8.482 ms | 1.003× | 2,002 → 2,002 | no |
+| `mixed`: `large` with custom `name` resolvers | with the marks | 8.409 ms | 5.064 ms | 1.661× | 2,002 → 1 | yes |
+
+The harness also times `FastExecutor` against itself as a noise floor; that control read 0.978× to
+0.998×, so the small query's 1.037× is barely above the noise. The recorded output is in the
+graphql-core-speedups repository, branch `feat/native-resolvers`, commit `f624904`:
+`bench/results/v0.3/frameworks-perf/django-graphex.txt` (4.4.0) and `django-graphex-markers.txt`
+(with the marks), from `bench/frameworks_perf.py`.
+
 ## What keeps the native path off
 
 `FastExecutor` completes a field natively only when graphql-core would run its default resolver, or
@@ -165,16 +221,19 @@ when the resolver is marked as a plain attribute read; when the execution is syn
    custom resolver) now carry
    `__graphql_speedups__ = ("attr", "<attribute>", "dict_or_getattr_none")`. Resolvers that convert
    a value or query the database (`DurationField`, `BinaryField`, range bounds, foreign and generic
-   keys, lists and relations) stay unmarked, and graphql-core runs them inside objects that are
-   otherwise completed natively.
+   keys, lists and relations) stay unmarked. graphql-core-speedups 0.1.0 and `feat/framework-reach`
+   hand them to graphql-core inside objects that are otherwise completed natively; the 0.3.0 build
+   calls them from its native walk.
 2. **The view's `is_awaitable` hook is marked.** To refuse async resolvers with a clean HTTP 500, the
    view always runs graphql-core with a hook that tracks coroutines. It now carries
    `("is_awaitable", "builtins_not_awaitable")`: it is never true for plain builtins (`str`, `int`,
    `float`, `bool`, `None`, `list`, `dict`, `tuple`), so the native walk skips it for those values
    only and still calls it for every other value. Async resolvers get the same HTTP 500.
 3. **Middleware keeps it off.** Any middleware, from `DJANGO_GRAPHEX["MIDDLEWARE"]` or from the
-   view's `middleware` argument, keeps `FastExecutor` on graphql-core's path. The library default
-   has none; the playground configures three (introspection, authenticated fields, directives).
+   view's `middleware` argument, keeps `FastExecutor` on graphql-core's path, in every build
+   measured here, 0.3.0 included. The library default has none; the playground configures three
+   (introspection, authenticated fields, directives), so the playground as shipped never takes the
+   native path.
    Passing `middleware=[]` also removes what that middleware enforces, such as the authenticated
    fields check, so do it only on a view that does not need it.
 
