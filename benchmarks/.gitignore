@@ -33,10 +33,10 @@ results/core33/*
 !results/core33/2x_strawberry.json
 !results/core33/2x_ariadne.json
 
-# The graphql-core-speedups docs page cites this recorded run by path.
+# The graphql-core-speedups docs page cites these recorded runs by path.
 !results/fastexecutor/
 results/fastexecutor/*
-!results/fastexecutor/playground-speedups-0.1.0.txt
+!results/fastexecutor/playground-speedups-*.txt
 
 # Ad-hoc profiler scripts and dumps (written against a point-in-time code
 # state; not part of the documented benchmark contract)
