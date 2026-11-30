@@ -25,7 +25,7 @@ All notable changes to this library are documented here. The format is based on
   playground's large list query a request takes 31.7 ms instead of 45.4 ms. See
   [Which documents run the middleware](usage/security.md#which-documents-run-the-middleware).
 - The graphql-core-speedups page is back, measured with scoping and with
-  graphql-core-speedups 0.3.0 (not on PyPI yet). See
+  graphql-core-speedups 0.3.0, now on PyPI. See
   [graphql-core-speedups](usage/graphql-core-speedups.md).
 
 ## 4.4.0 — 2026-11-28
