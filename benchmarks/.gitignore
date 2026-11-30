@@ -38,7 +38,7 @@ results/core33/*
 results/fastexecutor/*
 !results/fastexecutor/playground-speedups-*.txt
 
-# Recorded runs of middleware_cost.py, kept as evidence for per-document scoping.
+# The graphql-core-speedups docs page cites these recorded runs of middleware_cost.py by path.
 !results/middleware-cost/
 results/middleware-cost/*
 !results/middleware-cost/playground*.txt
