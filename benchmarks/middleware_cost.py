@@ -140,39 +140,6 @@ def prototype_arms(query: str) -> dict[str, Callable[[], bytes]]:
     return arms
 
 
-def native(query: str) -> str:
-    """Report whether "FastExecutor" takes its native path on the scoped view.
-
-    Args:
-        query: The GraphQL document.
-
-    Returns:
-        The executor class after construction and its "_fast" flag.
-    """
-    built: list[Any] = []
-    init = fp.FastExecutor.__init__
-
-    def capture(self: Any, *args: Any, **kwargs: Any) -> None:
-        """Build the executor, then keep it.
-
-        Args:
-            self: The executor.
-            *args: Passed through.
-            **kwargs: Passed through.
-        """
-        init(self, *args, **kwargs)
-        built.append(self)
-
-    fp.FastExecutor.__init__ = capture
-    try:
-        served(fp.make_view(executor_class=fp.FastExecutor), query, True)()
-    finally:
-        fp.FastExecutor.__init__ = init
-    return ", ".join(
-        f"{type(e).__name__} _fast={getattr(e, '_fast', '?')}" for e in built
-    )
-
-
 def report(title: str, arms: dict[str, Callable[[], bytes]], base: str) -> None:
     """Check every arm answers identically, then time and print them.
 
@@ -206,9 +173,23 @@ def main() -> None:
     fp.REPEAT = 21
     fp.call_command("migrate", run_syncdb=True, verbosity=0)
     fp.call_command("seed", verbosity=0)
+    print(
+        f"Python {sys.version.split()[0]}; "
+        + "; ".join(
+            f"{name} {fp.md.version(name)}"
+            for name in ("django", "graphql-core", "graphql-core-speedups")
+        )
+    )
+    print(
+        f"django-graphex git {fp.run('git', 'rev-parse', '--short', 'HEAD')}; "
+        f"GC enabled, {fp.WARMUP} warm-up + {fp.REPEAT} interleaved rounds, medians"
+    )
     for query_name, query in fp.operations().items():
         report(f"split | {query_name}", split_arms(query), "none")
-        print(f"scoped FastExecutor: {native(query)}")
+        gx_views.middleware_for_document = SCOPED
+        lines = fp.diagnose(fp.make_view(executor_class=fp.FastExecutor), query)
+        cut = lines.index("field resolvers:") if "field resolvers:" in lines else None
+        print("scoped view, FastExecutor diagnosis:", *lines[:cut], sep="\n  ")
         report(f"prototype | {query_name}", prototype_arms(query), "before scoping")
 
 
