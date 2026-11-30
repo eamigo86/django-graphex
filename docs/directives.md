@@ -36,6 +36,10 @@ GraphQL directives in `django-graphex` allow you to transform field values at qu
     registered directive class. Both the schema `directives=` list **and** the
     middleware entry are required — either alone does nothing.
 
+    The HTTP views run the middleware only for documents that use a custom
+    directive, so the entry costs nothing on the others; see
+    [Which documents run the middleware](usage/security.md#which-documents-run-the-middleware).
+
 ## Limits on directive output and cost
 
 Directives can lengthen text (`@replace`, `@center`), and a client can repeat

@@ -200,7 +200,9 @@ not gated even if its name matches a protected top-level field.
 The chain runs on **every** transport: the HTTP view, and — since 2.1.0 — the
 SSE and WebSocket subscription transports, which build the same
 `DJANGO_GRAPHEX['MIDDLEWARE']` chain once per connection and apply it both to
-the subscribe entry (before any `group_add`) and to each delivered event.
+the subscribe entry (before any `group_add`) and to each delivered event. The
+HTTP views skip the gate on documents that select no private field; see
+[Which documents run the middleware](#which-documents-run-the-middleware).
 
 !!! danger "Fixed in 2.1.0"
     In 2.0.0 `DJANGO_GRAPHEX['MIDDLEWARE']` was read only by `GraphQLView`.
@@ -363,6 +365,56 @@ try:
 except Exception:
     PROTECTED = DenyAllRegistry()   # broken schema -> everything is private
 ```
+
+## Which documents run the middleware
+
+graphql-core calls every middleware on every field it resolves. The chain therefore
+costs time in proportion to the size of the response, even on a document where no
+gate has anything to do. The HTTP views (`BaseGraphQLView`, `GraphQLView` and
+`AuthenticatedGraphQLView`) give graphql-core, for each document, only the stock
+middleware that can act on it:
+
+| Middleware | Runs for a document with, in any operation or fragment |
+|---|---|
+| `DisableIntrospectionMiddleware` | a field named `__schema` or `__type` |
+| `AuthenticatedFieldsMiddleware` | a field whose name is in the [private field set](#field-level-authentication), at any depth (the set is read the way the middleware reads it); also when that set cannot be read |
+| `GraphQLDirectiveMiddleware` | a field carrying a [custom directive](../directives.md), so not only `@skip` or `@include` |
+
+For example, a document that selects no introspection field, no private field and no
+custom directive runs with none of the three. A document that also selects a private
+field runs with `AuthenticatedFieldsMiddleware` alone. `@skip` and `@include` are not
+evaluated: a field they exclude still counts.
+
+Responses do not change. When a gate can act, it runs exactly as before:
+
+- errors keep their message, `path`, `locations` and `extensions`;
+- the other fields still resolve;
+- the HTTP status is the same.
+
+The "Did you mean" stripping still follows the configured chain, not the one a document
+runs with.
+
+These always run, in their configured order:
+
+- function middleware, and any middleware class the library does not ship;
+- a stock middleware whose deciding method is replaced, by a subclass or on the
+  instance: `resolve` on any of the three, or `get_protected_fields` on
+  `AuthenticatedFieldsMiddleware`. Replacing only `get_error_extensions` keeps the
+  scoping, because it runs only once the gate has decided to act;
+- the whole chain, untouched, when the view's middleware is a `MiddlewareManager`
+  subclass.
+
+Limits:
+
+- Only the HTTP views scope the chain. The SSE and WebSocket transports run the full
+  chain, on the subscribe entry and on every delivered event.
+- A document that needs a gate still pays for it on every field it resolves.
+
+On the playground's large list query (1,143 field resolutions), scoping took a request
+from 45.4 ms to 31.7 ms. Most of the saving is the view's per-field bookkeeping around
+each middleware, not the gates themselves. See
+[graphql-core-speedups](graphql-core-speedups.md#results-on-the-playground-project) for
+the measurements.
 
 ## HTTP view hardening
 
