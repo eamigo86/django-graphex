@@ -1,0 +1,68 @@
+Seeded: 15 authors, 180 posts (12/author), 540 comments, 12 notes, 2 accounts, 2 invoices, 4 attachments. Login: demo / demo12345 (superuser). Logged in, each author's `posts` list spans multiple pages at page size 10 (try `results(offset: 10, ...)` on a nested list); logged out you see only the published posts.
+Python 3.14.0; django 6.0.8; graphql-core 3.3.2; graphql-core-speedups 0.3.0
+django-graphex git c542874; GC enabled, 1 warm-up + 21 interleaved rounds, medians
+
+== split | small: one post by id ==
+                            none: median   0.412 ms  ( +0.000 ms vs none)  min 0.390  max 0.464
+              only introspection: median   0.431 ms  ( +0.020 ms vs none)  min 0.399  max 0.494
+                       only auth: median   0.436 ms  ( +0.024 ms vs none)  min 0.403  max 0.474
+                 only directives: median   0.448 ms  ( +0.036 ms vs none)  min 0.409  max 0.485
+           all but introspection: median   0.447 ms  ( +0.035 ms vs none)  min 0.411  max 0.495
+                    all but auth: median   0.447 ms  ( +0.035 ms vs none)  min 0.407  max 0.509
+              all but directives: median   0.444 ms  ( +0.032 ms vs none)  min 0.403  max 0.523
+                       all three: median   0.460 ms  ( +0.049 ms vs none)  min 0.420  max 0.512
+  only introspection, unobserved: median   0.420 ms  ( +0.008 ms vs none)  min 0.392  max 0.511
+           only auth, unobserved: median   0.423 ms  ( +0.012 ms vs none)  min 0.389  max 0.633
+     only directives, unobserved: median   0.420 ms  ( +0.008 ms vs none)  min 0.400  max 0.461
+           all three, unobserved: median   0.432 ms  ( +0.021 ms vs none)  min 0.395  max 0.492
+scoped view, FastExecutor diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=True; requested class=FastExecutor; class after __init__=FastExecutor; middleware entries=0
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: True
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: none
+
+== prototype | small: one post by id ==
+                  before scoping: median   0.449 ms  ( +0.000 ms vs before scoping)  min 0.417  max 0.509
+                          scoped: median   0.428 ms  ( -0.021 ms vs before scoping)  min 0.395  max 0.556
+                   middleware=[]: median   0.425 ms  ( -0.024 ms vs before scoping)  min 0.391  max 0.478
+   before scoping + FastExecutor: median   0.457 ms  ( +0.008 ms vs before scoping)  min 0.420  max 0.530
+           scoped + FastExecutor: median   0.423 ms  ( -0.026 ms vs before scoping)  min 0.380  max 0.480
+    middleware=[] + FastExecutor: median   0.415 ms  ( -0.035 ms vs before scoping)  min 0.379  max 0.438
+
+== split | large: published posts (limit 100) with author, tags and comments ==
+                            none: median  31.867 ms  ( +0.000 ms vs none)  min 29.087  max 35.170
+              only introspection: median  31.578 ms  ( -0.289 ms vs none)  min 29.239  max 36.903
+                       only auth: median  31.945 ms  ( +0.077 ms vs none)  min 29.318  max 38.476
+                 only directives: median  34.216 ms  ( +2.349 ms vs none)  min 30.676  max 37.186
+           all but introspection: median  34.090 ms  ( +2.223 ms vs none)  min 30.524  max 41.006
+                    all but auth: median  33.734 ms  ( +1.867 ms vs none)  min 31.117  max 36.712
+              all but directives: median  32.503 ms  ( +0.636 ms vs none)  min 29.921  max 38.303
+                       all three: median  33.207 ms  ( +1.339 ms vs none)  min 31.249  max 38.204
+  only introspection, unobserved: median  32.039 ms  ( +0.171 ms vs none)  min 28.647  max 33.887
+           only auth, unobserved: median  32.138 ms  ( +0.271 ms vs none)  min 30.327  max 36.350
+     only directives, unobserved: median  31.792 ms  ( -0.075 ms vs none)  min 29.392  max 35.985
+           all three, unobserved: median  33.771 ms  ( +1.903 ms vs none)  min 31.042  max 38.616
+scoped view, FastExecutor diagnosis:
+  FastExecutor instances built: 1
+    #0: _fast=True; requested class=FastExecutor; class after __init__=FastExecutor; middleware entries=0
+        is_awaitable accepted (sync sentinel or marked hook): True
+        no middleware: True
+        field_resolver is default: True
+        abort_signal is None: True
+        document static: True
+        failing conditions: none
+
+== prototype | large: published posts (limit 100) with author, tags and comments ==
+                  before scoping: median  33.782 ms  ( +0.000 ms vs before scoping)  min 30.769  max 41.960
+                          scoped: median  31.269 ms  ( -2.512 ms vs before scoping)  min 28.717  max 37.420
+                   middleware=[]: median  30.761 ms  ( -3.020 ms vs before scoping)  min 28.475  max 33.957
+   before scoping + FastExecutor: median  33.184 ms  ( -0.598 ms vs before scoping)  min 31.721  max 37.306
+           scoped + FastExecutor: median  27.984 ms  ( -5.798 ms vs before scoping)  min 25.634  max 31.257
+    middleware=[] + FastExecutor: median  27.986 ms  ( -5.796 ms vs before scoping)  min 25.883  max 32.051
+
+uptime before: 18:30  up 13 days,  9:49, 1 user, load averages: 13.83 14.80 13.51
+uptime after:  18:33  up 13 days,  9:53, 1 user, load averages: 4.97 9.89 11.68
