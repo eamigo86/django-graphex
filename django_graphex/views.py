@@ -28,7 +28,7 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Iterator
 from functools import wraps
-from types import SimpleNamespace
+from types import CoroutineType, SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from django.core.cache import caches
@@ -69,6 +69,8 @@ from .middleware import middleware_for_document
 from .permissions import IsAuthenticated
 from .security import (
     CLIENT_ERROR_ATTR,
+    AuthenticatedFieldsMiddleware,
+    DisableIntrospectionMiddleware,
     error_logger,
     format_client_error,
     format_graphql_error,
@@ -342,6 +344,27 @@ class _UnsupportedAsyncExecution(HttpError):
     """Identify only the synchronous HTTP view's deliberate async refusal."""
 
 
+def _only_forwards_next(entry: Any) -> bool:
+    """Return whether a middleware entry can only return its next result.
+
+    The stock "DisableIntrospectionMiddleware" and "AuthenticatedFieldsMiddleware"
+    either raise or return "next(...)" unchanged, so they can neither create a
+    coroutine nor hide one. Subclasses qualify only while "resolve" is the stock
+    function, so a replaced method (on a subclass or the instance) stays observed.
+
+    Args:
+        entry: A middleware function or object.
+
+    Returns:
+        Whether observing the entry could never find a coroutine to own.
+    """
+    resolve = getattr(getattr(entry, "resolve", None), "__func__", None)
+    return resolve is not None and (
+        resolve is DisableIntrospectionMiddleware.resolve
+        or resolve is AuthenticatedFieldsMiddleware.resolve
+    )
+
+
 def _execute_synchronously(schema: Any, document: Any, options: dict[str, Any]) -> Any:
     """Execute without retaining unstarted coroutines from this request.
 
@@ -378,6 +401,13 @@ def _execute_synchronously(schema: Any, document: Any, options: dict[str, Any]) 
                 owned[id(value)] = value
         return awaitable
 
+    tracked_next: dict[Any, Any] = {}
+    # Entries between the resolver and the first observed one forward its
+    # result untouched, so that first entry is the only one that can see an
+    # async resolver's coroutine before middleware hides or drops it.
+    leading = 0
+    watching = True
+
     def observe_middleware(entry: Any) -> Any:
         """Observe newly created coroutines at one middleware boundary.
 
@@ -385,16 +415,54 @@ def _execute_synchronously(schema: Any, document: Any, options: dict[str, Any]) 
             entry: A native function or object middleware entry.
 
         Returns:
-            A request-local wrapper, or an entry native execution ignores.
+            A request-local wrapper, or an entry that needs none.
         """
+        nonlocal leading, watching
         callback = (
             entry if inspect.isfunction(entry) else getattr(entry, "resolve", None)
         )
         if not callback:
             return entry
+        if _only_forwards_next(entry):
+            leading += watching
+            return entry
+        creates_coroutines = inspect.iscoroutinefunction(callback)
+        skipped, watches_next = leading, watching
+        watching = False
+
+        def watch(next_: Any) -> Any:
+            """Return the first observed entry's next callable, tracking async work.
+
+            Args:
+                next_: The chain below this entry, ending at the resolver.
+
+            Returns:
+                "next_", or a callable that retains the coroutine it creates.
+            """
+            resolver = next_
+            for _ in range(skipped):
+                resolver = resolver.args[0]
+            if not inspect.iscoroutinefunction(resolver):
+                return next_
+
+            def tracking(*args: Any, **next_kwargs: Any) -> Any:
+                """Track the coroutine an async resolver creates.
+
+                Args:
+                    *args: Positional arguments for the next callable.
+                    **next_kwargs: Keyword arguments for the next callable.
+
+                Returns:
+                    The next callable's unmodified value.
+                """
+                value = next_(*args, **next_kwargs)
+                track_awaitable(value)
+                return value
+
+            return tracking
 
         def observed(next_: Any, root: Any, info: Any, **kwargs: Any) -> Any:
-            """Retain new next results before middleware hides them.
+            """Retain a coroutine this middleware creates or hides.
 
             Args:
                 next_: Next resolver or middleware callable.
@@ -405,31 +473,19 @@ def _execute_synchronously(schema: Any, document: Any, options: dict[str, Any]) 
             Returns:
                 The original middleware result.
             """
-
-            def observed_next(*args: Any, **next_kwargs: Any) -> Any:
-                """Track a direct async next call without claiming borrowed work.
-
-                Args:
-                    *args: Positional arguments for the next callable.
-                    **next_kwargs: Keyword arguments for the next callable.
-
-                Returns:
-                    The next callable's unmodified value.
-                """
-                value = next_(*args, **next_kwargs)
-                if inspect.iscoroutinefunction(next_):
-                    track_awaitable(value)
-                return value
-
-            value = callback(observed_next, root, info, **kwargs)
-            if inspect.iscoroutine(value) and value.cr_frame is not None:
+            if watches_next:
+                chain = tracked_next.get(next_)
+                if chain is None:
+                    chain = tracked_next[next_] = watch(next_)
+                next_ = chain
+            value = callback(next_, root, info, **kwargs)
+            if type(value) is CoroutineType and value.cr_frame is not None:
                 # A direct async middleware call creates its own coroutine. A
                 # synchronous wrapper is owned only when it captures a value
                 # already observed as newly created by this execution.
-                captured = value.cr_frame.f_locals.values()
-                if inspect.iscoroutinefunction(callback) or any(
+                if creates_coroutines or any(
                     id(child) in owned and owned[id(child)] is child
-                    for child in captured
+                    for child in value.cr_frame.f_locals.values()
                 ):
                     track_awaitable(value)
             return value
