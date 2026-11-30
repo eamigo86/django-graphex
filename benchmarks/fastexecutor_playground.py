@@ -71,11 +71,50 @@ from graphql.execution.incremental.incremental_executor import (  # noqa: E402
     IncrementalExecutor,
 )
 from graphql_core_speedups import FastExecutor  # noqa: E402
-from graphql_core_speedups import executor as fast_module  # noqa: E402
 
 from django_graphex.views import GraphQLView  # noqa: E402
 
+# The native diagnosis reads graphql-core-speedups internals, which can change in any release.
+# Every such read goes through "probe", so a missing or changed name prints "unavailable";
+# the identity check, the timing and the "execute_field" counts use no private names.
+fast_module = sys.modules[FastExecutor.__module__]
+UNAVAILABLE = "unavailable"
+
 OUT: list[str] = []
+
+
+def probe(read: Callable[[], Any]) -> Any:
+    """Return what "read" returns, or "unavailable" if it fails.
+
+    Args:
+        read: A read of graphql-core-speedups internals.
+
+    Returns:
+        The value read, or "unavailable".
+    """
+    try:
+        return read()
+    except Exception:
+        return UNAVAILABLE
+
+
+def document_is_static(executor: Any) -> bool:
+    """Ask graphql-core-speedups whether the executed document is static.
+
+    Later builds have an executor method; 0.1.0 has a module function.
+
+    Args:
+        executor: A built FastExecutor.
+
+    Returns:
+        Whether the document is static.
+    """
+    method = getattr(executor, "_document_is_static", None)
+    if callable(method):
+        return method()
+    return fast_module._document_is_static(
+        executor.operation, executor.fragment_definitions
+    )
 
 
 def say(line: str = "") -> None:
@@ -153,7 +192,8 @@ def field_resolvers(schema: Any, operation: Any) -> list[str]:
     Returns:
         One line per selected field, then a count of natively readable fields.
     """
-    read_marker = getattr(fast_module, "_read_marker", None)
+    # 0.1.0 has no "_read_marker": it reads no marks, so nothing is marked for it.
+    read_marker = getattr(fast_module, "_read_marker", lambda _: None)
     type_info = TypeInfo(schema)
     fields: dict[str, str] = {}
 
@@ -175,10 +215,14 @@ def field_resolvers(schema: Any, operation: Any) -> list[str]:
             else:
                 func = getattr(resolve, "func", resolve)  # functools.partial
                 name = getattr(func, "__qualname__", type(func).__name__)
-                marker = read_marker(resolve) if read_marker else None
-                if marker:
-                    name += f" [marked read: {marker[0]} {marker[1]!r}]"
+                try:  # graphql-core-speedups internals: see "probe"
+                    marker = read_marker(resolve)
+                    note = marker and f"marked read: {marker[0]} {marker[1]!r}"
+                except Exception:
+                    marker, note = None, "marker check unavailable"
                 readable = readable and marker is not None
+                if note:
+                    name += f" [{note}]"
             args = " (has arguments)" if field.args else ""
             key = f"{type_info.get_parent_type().name}.{node.name.value}"
             fields[key] = (name + args, readable)
@@ -227,27 +271,29 @@ def diagnose(view: Any, query: str) -> list[str]:
     for n, (e, requested) in enumerate(built):
         mm = e.middleware_manager
         n_mw = 0 if mm is None else len(mm.middlewares)
+        # 0.1.0 has no "_awaitable_mode": it accepts only the sync sentinel.
         aw_mode = getattr(fast_module, "_awaitable_mode", None)
-        aw_ok = (
-            aw_mode(e.is_awaitable) is not fast_module._UNSUPPORTED
-            if aw_mode
-            else e.is_awaitable is assume_not_awaitable
+        aw_ok = probe(
+            lambda: (
+                aw_mode(e.is_awaitable) is not fast_module._UNSUPPORTED
+                if aw_mode
+                else e.is_awaitable is assume_not_awaitable
+            )
         )
         conds = {
             "is_awaitable accepted (sync sentinel or marked hook)": aw_ok,
             "no middleware": n_mw == 0,
             "field_resolver is default": e.field_resolver is default_field_resolver,
             "abort_signal is None": e.abort_signal is None,
-            "document static": fast_module._document_is_static(
-                e.operation, e.fragment_definitions
-            ),
+            "document static": probe(lambda: document_is_static(e)),
         }
         lines.append(
-            f"  #{n}: _fast={e._fast}; requested class={requested.__name__}; "
+            f"  #{n}: _fast={getattr(e, '_fast', UNAVAILABLE)}; "
+            f"requested class={requested.__name__}; "
             f"class after __init__={type(e).__name__}; middleware entries={n_mw}"
         )
         lines += [f"      {k}: {v}" for k, v in conds.items()]
-        failing = [k for k, ok in conds.items() if not ok]
+        failing = [k for k, ok in conds.items() if ok is False]
         lines.append(f"      failing conditions: {failing or 'none'}")
     if built:
         lines.append("field resolvers:")
@@ -391,7 +437,7 @@ def main() -> None:
     """
     call_command("migrate", run_syncdb=True, verbosity=0)
     call_command("seed", verbosity=0)
-    native = fast_module._native is not None
+    native = probe(lambda: fast_module._native is not None)
     version = md.version("graphql-core-speedups")
     label = os.environ.get("BENCH_SPEEDUPS_LABEL") or version
     source = os.environ.get("BENCH_SPEEDUPS_SOURCE") or "PyPI"
