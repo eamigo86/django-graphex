@@ -484,6 +484,9 @@ def test_async_resolver_is_refused_the_same_way_under_fast_executor(
     Args:
         fast: Whether the FastExecutor is plugged in.
         fast_module: The speedups executor module.
+
+    Raises:
+        AssertionError: From the nested resolver, if its coroutine ever runs.
     """
     import warnings
 
