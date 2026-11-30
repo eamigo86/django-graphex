@@ -1,20 +1,20 @@
 """Measure FastExecutor through the playground's real GraphQLView (django-graphex).
 
-Boots ``examples/playground`` (settings ``config.settings``, unchanged) on a throwaway
-SQLite file, seeds it with the playground's own ``seed`` command, then serves two public
-operations through ``GraphQLView.as_view(schema=...)`` with and without
-``executor_class=FastExecutor``. It reports whether the native path is reachable and the
+Boots "examples/playground" (settings "config.settings", unchanged) on a throwaway
+SQLite file, seeds it with the playground's own "seed" command, then serves two public
+operations through "GraphQLView.as_view(schema=...)" with and without
+"executor_class=FastExecutor". It reports whether the native path is reachable and the
 interleaved median time per request. Timing harness adapted from
-graphql-core-speedups ``bench/_harness.py`` (same author, MIT).
+graphql-core-speedups "bench/_harness.py" (same author, MIT).
 
-Run from the repo root (the PyPI wheel, no change to ``uv.lock`` or ``pyproject.toml``):
+Run from the repo root (the PyPI wheel, no change to "uv.lock" or "pyproject.toml"):
 
     uv run --frozen --with graphql-core-speedups==0.1.0 python benchmarks/fastexecutor_playground.py
 
-`--frozen` keeps ``uv.lock`` untouched; ``--with`` overlays the PyPI wheel on the repo's
-``.venv`` for this run only.
+"--frozen" keeps "uv.lock" untouched; "--with" overlays the PyPI wheel on the repo's
+".venv" for this run only.
 
-Results are also written to ``benchmarks/results/fastexecutor/playground-speedups-0.1.0.txt``.
+Results are also written to "benchmarks/results/fastexecutor/playground-speedups-0.1.0.txt".
 """
 
 import importlib.metadata as md
@@ -26,7 +26,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
 PLAYGROUND = REPO / "examples" / "playground"
@@ -89,11 +91,11 @@ def run(*cmd: str) -> str:
         return "unknown"
 
 
-def make_view(**kwargs):
-    """Build a ``GraphQLView`` over the playground schema.
+def make_view(**kwargs: Any) -> Any:
+    """Build a "GraphQLView" over the playground schema.
 
     Args:
-        **kwargs: Extra ``as_view`` options (``executor_class``).
+        **kwargs: Extra "as_view" options ("executor_class").
 
     Returns:
         The view callable.
@@ -103,7 +105,7 @@ def make_view(**kwargs):
     return GraphQLView.as_view(schema=schema, **kwargs)
 
 
-def serve(view, query: str):
+def serve(view: Any, query: str) -> Any:
     """POST one JSON GraphQL request through the view as an anonymous user.
 
     Args:
@@ -123,11 +125,11 @@ def serve(view, query: str):
     return view(request)
 
 
-def field_resolvers(schema, operation) -> list[str]:
+def field_resolvers(schema: Any, operation: Any) -> list[str]:
     """List the resolver behind every selected field, as FastExecutor's plan sees it.
 
     A field can be completed natively only when it has no arguments and its resolver is
-    graphql-core's default (``None`` or ``default_field_resolver``).
+    graphql-core's default ("None" or "default_field_resolver").
 
     Args:
         schema: The executed schema.
@@ -140,7 +142,13 @@ def field_resolvers(schema, operation) -> list[str]:
     fields: dict[str, str] = {}
 
     class Fields(Visitor):
-        def enter_field(self, node, *_):
+        def enter_field(self, node: Any, *_: Any) -> None:
+            """Record the resolver of one selected field.
+
+            Args:
+                node: The field node.
+                *_: Other visitor arguments.
+            """
             field = type_info.get_field_def()
             if field is None or node.name.value.startswith("__"):
                 return
@@ -164,11 +172,11 @@ def field_resolvers(schema, operation) -> list[str]:
     return lines
 
 
-def diagnose(view, query: str) -> list[str]:
-    """Serve ``query`` once and report each FastExecutor built and why it is (not) native.
+def diagnose(view: Any, query: str) -> list[str]:
+    """Serve "query" once and report each FastExecutor built and why it is (not) native.
 
     Args:
-        view: A view built with ``executor_class=FastExecutor``.
+        view: A view built with "executor_class=FastExecutor".
         query: The GraphQL document.
 
     Returns:
@@ -177,7 +185,7 @@ def diagnose(view, query: str) -> list[str]:
     built = []
     init = FastExecutor.__init__
 
-    def capture(self, *args, **kwargs) -> None:
+    def capture(self: Any, *args: Any, **kwargs: Any) -> None:
         """Record the requested class, then build the executor.
 
         Args:
@@ -223,8 +231,8 @@ def diagnose(view, query: str) -> list[str]:
     return lines
 
 
-def sample(fn, number: int) -> float:
-    """Time ``number`` calls of ``fn``.
+def sample(fn: Callable[[], object], number: int) -> float:
+    """Time "number" calls of "fn".
 
     Args:
         fn: The callable.
@@ -239,8 +247,8 @@ def sample(fn, number: int) -> float:
     return time.perf_counter() - start
 
 
-def calibrate(fn) -> int:
-    """Double the calls per sample until one sample lasts ``MIN_SAMPLE_S``.
+def calibrate(fn: Callable[[], object]) -> int:
+    """Double the calls per sample until one sample lasts "MIN_SAMPLE_S".
 
     Args:
         fn: The callable.
@@ -254,7 +262,9 @@ def calibrate(fn) -> int:
     return number
 
 
-def measure_interleaved(fns: dict) -> dict[str, list[float]]:
+def measure_interleaved(
+    fns: dict[str, Callable[[], object]],
+) -> dict[str, list[float]]:
     """Measure callables in alternating rounds with GC enabled.
 
     Args:
@@ -307,7 +317,11 @@ def operations() -> dict[str, str]:
 
 
 def main() -> None:
-    """Seed, verify, diagnose, time and report."""
+    """Seed, verify, diagnose, time and report.
+
+    Raises:
+        SystemExit: When a view fails or the two responses differ.
+    """
     call_command("migrate", run_syncdb=True, verbosity=0)
     call_command("seed", verbosity=0)
     native = fast_module._native is not None
