@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Generator
 
-from graphql import FieldNode, GraphQLError, MiddlewareManager
+from graphql import (
+    DocumentNode,
+    FieldNode,
+    GraphQLError,
+    GraphQLSchema,
+    MiddlewareManager,
+)
 from graphql.execution.values import get_directive_values
 from graphql.pyutils import is_awaitable
 from graphql.type.directives import GraphQLIncludeDirective, GraphQLSkipDirective
@@ -25,7 +31,7 @@ from .security import (
 from .settings import graphql_api_settings
 
 if TYPE_CHECKING:
-    from graphql import DocumentNode, GraphQLResolveInfo, GraphQLSchema
+    from graphql import GraphQLResolveInfo
 
 _BUILTIN_DIRECTIVES = frozenset(
     (GraphQLIncludeDirective.name, GraphQLSkipDirective.name)
