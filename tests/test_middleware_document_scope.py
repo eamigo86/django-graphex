@@ -13,6 +13,7 @@ import json
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory
 from graphql import (
@@ -298,6 +299,101 @@ def test_manager_is_filtered_and_subclass_left_alone() -> None:
     assert middleware_for_document(custom, SCHEMA, parse("{ a }")) is custom
 
 
+def test_legacy_protected_attribute_is_read() -> None:
+    """A schema carrying only the legacy attribute is read like the gate reads it.
+
+    If this fails, a schema protected through "_gde_protected_fields" alone would
+    lose its gate on the documents that select a protected field.
+    """
+    legacy = GraphQLSchema(query=SCHEMA.query_type)
+    legacy._gde_protected_fields = frozenset({"me"})  # type: ignore[attr-defined]
+    assert kept("{ me }", schema=legacy) == ["AuthenticatedFieldsMiddleware"]
+    assert kept("{ a }", schema=legacy) == []
+
+
+def test_protected_mutation_keeps_auth_middleware() -> None:
+    """A protected mutation field keeps the gate like a protected query field.
+
+    If this fails, an anonymous client could run a private mutation.
+    """
+    with_mutation = GraphQLSchema(
+        query=SCHEMA.query_type,
+        mutation=GraphQLObjectType(
+            "Mutation", {"postDelete": GraphQLField(GraphQLString)}
+        ),
+        extensions={"gdx_protected_fields": frozenset({"postDelete"})},
+    )
+    assert kept("mutation { postDelete }", schema=with_mutation) == [
+        "AuthenticatedFieldsMiddleware"
+    ]
+
+
+def test_include_and_inline_fragments_never_drop_a_gate() -> None:
+    """Fields under inline fragments count, and "@skip" / "@include" are not evaluated.
+
+    If this fails, a protected field behind an inline fragment, or behind a
+    condition the filter misjudged, would resolve without the gate.
+    """
+    assert kept("{ ... on Query @include(if: true) { me } }") == [
+        "AuthenticatedFieldsMiddleware"
+    ]
+    assert kept("{ ... @skip(if: true) { me } }") == ["AuthenticatedFieldsMiddleware"]
+
+
+def test_nested_field_sharing_a_protected_name_keeps_the_gate() -> None:
+    """Names are matched at any depth, so a nested namesake keeps the gate too.
+
+    If this fails, the filter started telling root fields apart from nested ones;
+    that is safe only if it follows fragments into the root exactly.
+    """
+    post = GraphQLObjectType("Post", {"me": GraphQLField(GraphQLString)})
+    nested = GraphQLSchema(
+        query=GraphQLObjectType("Query", {"post": GraphQLField(post)}),
+        extensions={"gdx_protected_fields": frozenset({"me"})},
+    )
+    assert kept("{ post { me } }", schema=nested) == ["AuthenticatedFieldsMiddleware"]
+
+
+def test_every_operation_of_the_document_is_read() -> None:
+    """A protected field in any operation keeps the gate, whichever one runs.
+
+    If this fails, the filter would depend on "operationName" without reading it.
+    """
+    assert kept("query A { a } query B { me }") == ["AuthenticatedFieldsMiddleware"]
+
+
+def test_tuple_chain_is_filtered() -> None:
+    """A tuple chain is filtered like a list.
+
+    If this fails, a chain configured as a tuple keeps paying for every gate.
+    """
+    assert kept("{ me }", tuple(stock())) == ["AuthenticatedFieldsMiddleware"]
+
+
+def test_subclass_changing_only_the_bypass_is_dropped() -> None:
+    """Overriding "_allowed" does not change WHEN the introspection gate acts.
+
+    If this fails, a project that only widens the bypass loses the speed-up, or
+    worse, its gate on introspection documents.
+    """
+
+    class Open(DisableIntrospectionMiddleware):
+        @staticmethod
+        def _allowed(info: Any) -> bool:
+            """Allow everyone.
+
+            Args:
+                info: The resolve info.
+
+            Returns:
+                Always True.
+            """
+            return True
+
+    assert kept("{ a }", [Open()]) == []
+    assert kept("{ __schema { queryType { name } } }", [Open()]) == ["Open"]
+
+
 def test_none_stays_none() -> None:
     """No middleware configured stays no middleware.
 
@@ -306,15 +402,15 @@ def test_none_stays_none() -> None:
     assert middleware_for_document(None, SCHEMA, parse("{ a }")) is None
 
 
-def post(query: str, monkeypatch: MonkeyPatch) -> tuple[int, dict, list]:
+def post(query: str | list[str], monkeypatch: MonkeyPatch) -> tuple[int, Any, list]:
     """POST a query anonymously through "GraphQLView" with the three stock middleware.
 
     Args:
-        query: The GraphQL document.
+        query: The GraphQL document, or a list of them sent as one batch.
         monkeypatch: Records the middleware graphql-core receives.
 
     Returns:
-        The HTTP status, the JSON body and the middleware chain execution got.
+        The HTTP status, the JSON body and the middleware chain of each execution.
     """
     seen: list = []
 
@@ -333,12 +429,14 @@ def post(query: str, monkeypatch: MonkeyPatch) -> tuple[int, dict, list]:
 
     real_execute = views.execute
     monkeypatch.setattr(views, "execute", execute)
+    batch = isinstance(query, list)
+    payload = [{"query": q} for q in query] if batch else {"query": query}
     request = RequestFactory().post(
-        "/graphql/", data=json.dumps({"query": query}), content_type="application/json"
+        "/graphql/", data=json.dumps(payload), content_type="application/json"
     )
     request.user = AnonymousUser()
     response = views.GraphQLView.as_view(
-        schema=SimpleNamespace(graphql_schema=SCHEMA), middleware=stock()
+        schema=SimpleNamespace(graphql_schema=SCHEMA), middleware=stock(), batch=batch
     )(request)
     return response.status_code, json.loads(response.content), seen
 
@@ -422,3 +520,20 @@ def test_view_directive_still_applies(monkeypatch: MonkeyPatch) -> None:
     _, body, seen = post("{ a @uppercase }", monkeypatch)
     assert body == {"data": {"a": "X"}}
     assert len(seen[0]) == 1
+
+
+@pytest.mark.django_db
+def test_view_scopes_each_batch_item(monkeypatch: MonkeyPatch) -> None:
+    """Each batch item gets the chain its own document needs.
+
+    If this fails, one item's document would decide the gates of the others.
+
+    Args:
+        monkeypatch: Passed to "post".
+    """
+    status, body, seen = post(["{ a }", "{ a me }"], monkeypatch)
+    assert [len(chain) for chain in seen] == [0, 1]
+    assert body[0]["data"] == {"a": "x"}
+    assert body[1]["data"] == {"a": "x", "me": None}
+    assert body[1]["errors"][0]["message"] == "Authentication required."
+    assert status == 200
