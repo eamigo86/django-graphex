@@ -17,8 +17,9 @@ GraphQL middleware only on documents it can act on.
       them);
     - it does not call custom resolvers natively (0.3.0 does).
 
-    The marks themselves ([#271](https://github.com/eamigo86/django-graphex/pull/271)) are merged
-    but not in a django-graphex release yet.
+    The marks themselves ([#271](https://github.com/eamigo86/django-graphex/pull/271)) shipped in
+    django-graphex 4.5.0, and 4.6.0 adds the forward relations
+    ([#278](https://github.com/eamigo86/django-graphex/pull/278)).
 
 ## Results on the playground project
 
@@ -221,8 +222,8 @@ on your own view subclass.
      builds the plan and stays fixed after it. Effect, from a Linux A/B recorded in
      graphql-core-speedups
      ([PR #22](https://github.com/eamigo86/graphql-core-speedups/tree/main/bench/results/v0.3/linux/ab-mapping-relations)):
-     three runs, each with four arms on one runner (with and without the change, with and without
-     the accelerator's matching change), each twice. On its large django-graphex query (5,000
+     three runs, each with four arms on one runner (this change on or off, crossed with
+     graphql-core-speedups' Mapping-check cache, its PR #21, on or off), each twice. On its large django-graphex query (5,000
      persons, `middleware=[]`, page size 5,000), marking the forward relations alone made the
      request 1.162–1.309× faster with `FastExecutor` (1.019–1.129× without it), and took the
      `FastExecutor` speed-up from 1.763–1.867× to 2.02–2.18×. The profile's `execute` phase with
