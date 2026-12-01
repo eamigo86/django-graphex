@@ -191,6 +191,14 @@ on your own view subclass.
      `__graphql_speedups__ = ("attr", "<attribute>", "dict_or_getattr_none")`. These are model
      scalars, choices enums, `ArrayField`, `RangeField`, `HStoreField`, and compiled object types
      without a custom resolver.
+   - A forward foreign key or one-to-one field is marked too, when its target type does not override
+     `get_queryset`: its resolver is then the same attribute read. A target with a `get_queryset`
+     override keeps its filtering resolver, unmarked. The choice is made when the first execution
+     builds the plan and stays fixed after it. In graphql-core-speedups' framework benchmark (5,000
+     persons, each with four forward relations, `middleware=[]`), the request with `FastExecutor` went
+     from 211–222 ms to 159–173 ms, three alternating rounds on one loaded machine
+     ([before](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/speedups-relations/main-2207c7d-round1-harness.txt),
+     [after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/speedups-relations/branch-a4714b0-round1-harness.txt)).
    - Resolvers that convert a value or query the database stay unmarked, and graphql-core-speedups
      0.3.0 calls them from its native walk.
 2. **The view's `is_awaitable` hook is marked.** It carries

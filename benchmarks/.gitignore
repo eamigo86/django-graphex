@@ -43,6 +43,11 @@ results/fastexecutor/*
 results/middleware-cost/*
 !results/middleware-cost/playground*.txt
 
+# The graphql-core-speedups docs page cites these A/B runs of the speedups framework harness by path.
+!results/speedups-relations/
+results/speedups-relations/*
+!results/speedups-relations/*.txt
+
 # Ad-hoc profiler scripts and dumps (written against a point-in-time code
 # state; not part of the documented benchmark contract)
 profiles/
