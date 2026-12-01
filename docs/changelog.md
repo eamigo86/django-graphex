@@ -12,14 +12,18 @@ All notable changes to this library are documented here. The format is based on
     explains every change with before/after examples (install `django-graphex`,
     import `django_graphex`).
 
-## Unreleased
+## 4.6.0 — 2026-12-01
+
+No behavior changes: responses are unchanged. The SSE and WebSocket transports run fewer of
+the bundled middleware per document, as the HTTP views already did.
 
 ### Fixes and changes
 
 - Forward foreign key and one-to-one fields whose target type has no `get_queryset` override are
   marked as plain attribute reads for graphql-core-speedups, so its native path reads them without
   calling a resolver. A target with a `get_queryset` override keeps its filtering resolver.
-  Responses do not change.
+  Whether a target overrides `get_queryset` is now checked once per field, on first use, instead
+  of on every call. Responses do not change ([#278](https://github.com/eamigo86/django-graphex/pull/278)).
 - The HTTP views' per-request coroutine observer costs far less per field call. The bundled
   `DisableIntrospectionMiddleware` and `AuthenticatedFieldsMiddleware` only forward their next
   result, so they are no longer wrapped, and the remaining entries share one hoisted check
@@ -30,14 +34,16 @@ All notable changes to this library are documented here. The format is based on
   +1.90 ms and +2.75 ms in those runs, so the observed and unobserved arms now sit within
   each other's spread
   ([before](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c86cf43.txt),
-  [after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c542874.txt)).
+  [after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c542874.txt),
+  [#276](https://github.com/eamigo86/django-graphex/pull/276)).
 - The SSE and WebSocket transports run the bundled GraphQL middleware only on documents it can
   act on, like the HTTP views, on the subscribe entry and on every delivered event. They use the
   operation's own document. Responses and errors do not change: an anonymous subscriber to a
   private field is still refused, and a document that selects `__schema`, a private field or a
   custom directive still runs the matching middleware. Other middleware, stock middleware
   whose deciding method is replaced, and a manager subclass always run. See
-  [Which documents run the middleware](usage/security.md#which-documents-run-the-middleware).
+  [Which documents run the middleware](usage/security.md#which-documents-run-the-middleware)
+  ([#277](https://github.com/eamigo86/django-graphex/pull/277)).
 
 ## 4.5.0 — 2026-11-30
 
