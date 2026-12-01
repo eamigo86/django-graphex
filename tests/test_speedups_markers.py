@@ -32,11 +32,12 @@ from django_graphex.core.compiler import _reset_cache, compile_schema
 from django_graphex.core.ir import FieldSpec, TypeRef, TypeSpec
 from django_graphex.core.output_compiler import _to_graphql_field
 from django_graphex.core.permission_signature_cache import pruned_schema_for
-from django_graphex.registry import get_global_registry
+from django_graphex.fields import DjangoFilterListField
+from django_graphex.registry import Registry, get_global_registry
 from django_graphex.schema import DjangoGraphQLSchema
-from django_graphex.types import DjangoModelType
+from django_graphex.types import DjangoModelType, DjangoObjectType
 from django_graphex.views import GraphQLView
-from tests._schema_isolation import isolated_default_pair
+from tests._schema_isolation import isolated_default_pair, isolated_pair
 from tests.core.test_output_compiler_coverage import (
     StubRegistry,
     _FakeArrayField,
@@ -168,6 +169,63 @@ def test_snake_key_default_resolver_marked_but_custom_one_is_not() -> None:
     assert not hasattr(custom, "__graphql_speedups__")
 
 
+def _fk_schema(scoped: bool) -> DjangoGraphQLSchema:
+    """Build a pair-local schema whose "author" FK target may override "get_queryset".
+
+    Args:
+        scoped: Whether the FK target type overrides "get_queryset".
+
+    Returns:
+        A schema over ScalarKindsModel rows with a forward "author" FK.
+    """
+    registry_ = Registry()
+
+    class AuthorType(DjangoObjectType):
+        """FK target, scoped or not."""
+
+        class Meta:
+            """Bind to Author in the pair-local registry."""
+
+            model = Author
+            registry = registry_
+            only_fields = ("id", "name")
+
+    if scoped:
+
+        @classmethod  # type: ignore[misc]
+        def get_queryset(cls: Any, queryset: Any, info: Any) -> Any:
+            """Hide every author.
+
+            Args:
+                cls: The type.
+                queryset: Candidate rows.
+                info: Resolve info.
+
+            Returns:
+                An empty queryset.
+            """
+            return queryset.none()
+
+        AuthorType.get_queryset = get_queryset
+
+    class KindType(DjangoObjectType):
+        """Row type with the forward FK."""
+
+        class Meta:
+            """Bind to ScalarKindsModel in the pair-local registry."""
+
+            model = ScalarKindsModel
+            registry = registry_
+            only_fields = ("id", "char", "author")
+
+    class Query(ObjectType):
+        """Root listing the rows."""
+
+        kinds = DjangoFilterListField(KindType)
+
+    return DjangoGraphQLSchema(query=Query, registries=isolated_pair(registry_))
+
+
 @pytest.fixture
 def kinds_schema() -> Iterator[DjangoGraphQLSchema]:
     """Build an isolated schema over ScalarKindsModel and Author.
@@ -234,7 +292,7 @@ def _row_type(schema: GraphQLSchema, root: str) -> Any:
 def test_compiled_model_type_marks_only_plain_reads(
     kinds_schema: DjangoGraphQLSchema,
 ) -> None:
-    """Scalars carry the marker; Duration, Binary, FK and list fields do not.
+    """Scalars and a plain forward FK carry the marker; Duration, Binary and lists do not.
 
     Args:
         kinds_schema: The isolated schema under test.
@@ -244,7 +302,7 @@ def test_compiled_model_type_marks_only_plain_reads(
     assert _marker(kinds, "uuidField") == _attr("uuid_field")
     assert _marker(kinds, "duration") is None
     assert _marker(kinds, "binary") is None
-    assert _marker(kinds, "author") is None
+    assert _marker(kinds, "author") == _attr("author")
     authors = _row_type(kinds_schema.graphql_schema, "authors")
     relation_lists = [n for n, f in authors.fields.items() if "scalarKinds" in n]
     assert relation_lists
@@ -272,6 +330,54 @@ def test_pruned_schema_keeps_the_same_marked_resolvers(
         kinds.fields["bigInteger"].resolve
         is _row_type(full, "kinds").fields["bigInteger"].resolve
     )
+
+
+def _fk_resolver(scoped: bool) -> Any:
+    """Return the compiled resolver of the "author" FK.
+
+    Args:
+        scoped: Whether the FK target overrides "get_queryset".
+
+    Returns:
+        The field's resolver.
+    """
+    schema = _fk_schema(scoped).graphql_schema
+    return _row_type(schema, "kinds").fields["author"].resolve
+
+
+def test_forward_fk_to_plain_target_is_marked_and_reads_like_getattr() -> None:
+    """A FK whose target has no "get_queryset" override is a plain read.
+
+    This test fails if that contract regresses.
+    """
+    resolve = _fk_resolver(scoped=False)
+    assert resolve.__graphql_speedups__ == _attr("author")
+    assert resolve._gqx_automatic_fk is True
+    related = object()
+    assert resolve(SimpleNamespace(author=related), None) is related
+    assert resolve(SimpleNamespace(author=None), None) is None
+    assert resolve(SimpleNamespace(), None) is None
+    assert resolve({"author": related}, None) is related
+    assert resolve({}, None) is None
+
+
+def test_forward_fk_to_scoped_target_is_not_marked() -> None:
+    """A FK whose target overrides "get_queryset" keeps its filtering resolver.
+
+    This test fails if that contract regresses.
+    """
+    resolve = _fk_resolver(scoped=True)
+    assert getattr(resolve, "__graphql_speedups__", None) is None
+    assert resolve._gqx_automatic_fk is True
+
+
+def test_missing_related_object_reads_as_none_when_marked() -> None:
+    """A dangling relation (RelatedObjectDoesNotExist) reads as None.
+
+    This test fails if that contract regresses.
+    """
+    resolve = _fk_resolver(scoped=False)
+    assert resolve(ScalarKindsModel(), None) is None
 
 
 def test_track_awaitable_hook_is_marked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,3 +669,53 @@ def test_dict_and_dict_subclass_roots_resolve_the_same_under_fast_executor(
     )
     assert plain.data == fast.data
     assert fast.errors is None
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("scoped", [False, True])
+def test_forward_fk_native_walk_skips_the_resolver_and_matches_plain_bytes(
+    scoped: bool, fast_module: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain FK is read natively; a scoped one is still called. Same bytes.
+
+    Args:
+        scoped: Whether the FK target overrides "get_queryset".
+        fast_module: The speedups executor module.
+        monkeypatch: Pytest's temporary patch fixture.
+    """
+    schema = _fk_schema(scoped)
+    author = Author.objects.create(name="ada")
+    ScalarKindsModel.objects.create(char="a", author=author)
+    ScalarKindsModel.objects.create(char="b")
+    resolver_type = type(
+        _row_type(schema.graphql_schema, "kinds").fields["author"].resolve
+    )
+    calls: list[Any] = []
+    original = resolver_type.__call__
+
+    def counted(self: Any, *args: Any, **kwargs: Any) -> Any:
+        """Count one resolver call.
+
+        Args:
+            self: The resolver.
+            *args: Passed through.
+            **kwargs: Passed through.
+
+        Returns:
+            The resolver's value.
+        """
+        calls.append(args)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(resolver_type, "__call__", counted)
+    query = "{ kinds { char author { name } } }"
+    options: dict[str, Any] = {"schema": schema, "middleware": []}
+    plain = _post(GraphQLView.as_view(**options), query)
+    plain_calls, calls[:] = len(calls), []
+    fast = _post(
+        GraphQLView.as_view(executor_class=fast_module.FastExecutor, **options), query
+    )
+    assert plain.status_code == fast.status_code == 200
+    assert fast.content == plain.content
+    assert plain_calls == 2
+    assert len(calls) == (2 if scoped else 0)

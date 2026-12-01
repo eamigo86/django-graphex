@@ -16,6 +16,10 @@ All notable changes to this library are documented here. The format is based on
 
 ### Fixes and changes
 
+- Forward foreign key and one-to-one fields whose target type has no `get_queryset` override are
+  marked as plain attribute reads for graphql-core-speedups, so its native path reads them without
+  calling a resolver. A target with a `get_queryset` override keeps its filtering resolver.
+  Responses do not change.
 - The HTTP views' per-request coroutine observer costs far less per field call. The bundled
   `DisableIntrospectionMiddleware` and `AuthenticatedFieldsMiddleware` only forward their next
   result, so they are no longer wrapped, and the remaining entries share one hoisted check

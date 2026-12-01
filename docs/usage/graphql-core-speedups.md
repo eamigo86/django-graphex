@@ -191,6 +191,10 @@ on your own view subclass.
      `__graphql_speedups__ = ("attr", "<attribute>", "dict_or_getattr_none")`. These are model
      scalars, choices enums, `ArrayField`, `RangeField`, `HStoreField`, and compiled object types
      without a custom resolver.
+   - A forward foreign key or one-to-one field is marked too, when its target type does not override
+     `get_queryset`: its resolver is then the same attribute read. A target with a `get_queryset`
+     override keeps its filtering resolver, unmarked. The choice is made when the first execution
+     builds the plan and stays fixed after it.
    - Resolvers that convert a value or query the database stay unmarked, and graphql-core-speedups
      0.3.0 calls them from its native walk.
 2. **The view's `is_awaitable` hook is marked.** It carries

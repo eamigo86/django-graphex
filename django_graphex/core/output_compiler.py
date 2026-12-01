@@ -646,6 +646,94 @@ def _compile_range_field(field: Any) -> dict[str, GraphQLField]:
 # ---------------------------------------------------------------------------
 
 
+class _ForwardRelationResolver:
+    """Resolve a forward to-one relation, scoped by the target's "get_queryset".
+
+    The target type may be a lazy reference when the field is built, so whether
+    the read is plain is decided against the resolved target on first use and
+    then fixed (a "get_queryset" override added later is not seen, like other
+    plan snapshots). A plain read is exactly the "dict_or_getattr_none" read the
+    speedups executor may do natively, so it carries that marker.
+
+    Attributes:
+        _gqx_automatic_fk: Read by the optimizer to recognise this resolver.
+    """
+
+    _gqx_automatic_fk = True
+
+    def __init__(self, name: str, target_gql: Any) -> None:
+        """Store the relation name and the compiled target type.
+
+        Args:
+            name: The Python attribute of the relation.
+            target_gql: The compiled target object type.
+        """
+        self._name = name
+        self._target_gql = target_gql
+        self._plain: bool | None = None
+
+    def _is_plain(self) -> bool:
+        """Report whether the target has no "get_queryset" override, once.
+
+        Returns:
+            True when the relation is a plain attribute read.
+        """
+        if self._plain is None:
+            from django_graphex.core.compat import _gdx_graphene_type
+            from django_graphex.utils import has_object_type_queryset_override
+
+            target_type = _gdx_graphene_type(self._target_gql)
+            self._plain = not has_object_type_queryset_override(target_type)
+        return self._plain
+
+    @property
+    def __graphql_speedups__(self) -> tuple[str, str, str] | None:
+        """Declare the plain read to graphql-core-speedups, or nothing.
+
+        Returns:
+            The "attr" marker for a plain read, else None (unmarked).
+        """
+        if self._is_plain():
+            return ("attr", self._name, "dict_or_getattr_none")
+        return None
+
+    def __call__(self, root: Any, _info: Any) -> Any:
+        """Return the related object visible under the target's scope.
+
+        Args:
+            root: The parent model instance (or dict).
+            _info: The GraphQL resolve info.
+
+        Returns:
+            The related object, or None when absent or out of scope.
+        """
+        name = self._name
+        if isinstance(root, dict):
+            return root.get(name)
+        if self._is_plain():
+            return getattr(root, name, None)
+        from django_graphex.utils import apply_object_type_get_queryset
+
+        scoped_name = f"_gqx_scoped_{name}"
+        sentinel = object()
+        prefetched = getattr(root, scoped_name, sentinel)
+        if prefetched is not sentinel:
+            return prefetched
+
+        related = getattr(root, name, None)
+        if related is None:
+            return None
+        from django_graphex.core.compat import _gdx_graphene_type
+
+        target_type = _gdx_graphene_type(self._target_gql)
+        alias = getattr(getattr(root, "_state", None), "db", None)
+        queryset = related.__class__._default_manager.db_manager(alias).filter(
+            pk=related.pk
+        )
+        queryset = apply_object_type_get_queryset(queryset, target_type, _info)
+        return related if queryset.exists() else None
+
+
 def _to_graphql_field(
     field: Any,
     registry: Any,
@@ -760,45 +848,9 @@ def _to_graphql_field(
         # The to-one output remains nullable. A scoped prefetch stores the visible
         # destination under a dedicated attribute so an unrelated select_related
         # or caller-populated relation cache cannot substitute an unscoped row.
-        def _default_resolver(
-            root: Any,
-            _info: Any,
-            *,
-            _name: str = field_name,
-            _target_gql: Any = resolved_type,
-        ) -> Any:
-            if isinstance(root, dict):
-                return root.get(_name)
-            from django_graphex.core.compat import _gdx_graphene_type
-            from django_graphex.utils import (
-                apply_object_type_get_queryset,
-                has_object_type_queryset_override,
-            )
-
-            target_type = _gdx_graphene_type(_target_gql)
-            if not has_object_type_queryset_override(target_type):
-                return getattr(root, _name, None)
-
-            scoped_name = f"_gqx_scoped_{_name}"
-            sentinel = object()
-            prefetched = getattr(root, scoped_name, sentinel)
-            if prefetched is not sentinel:
-                return prefetched
-
-            related = getattr(root, _name, None)
-            if related is None:
-                return None
-            alias = getattr(getattr(root, "_state", None), "db", None)
-            queryset = related.__class__._default_manager.db_manager(alias).filter(
-                pk=related.pk
-            )
-            queryset = apply_object_type_get_queryset(queryset, target_type, _info)
-            return related if queryset.exists() else None
-
-        _default_resolver._gqx_automatic_fk = True  # type: ignore[attr-defined]
         gql_field = GraphQLField(
             type_=resolved_type,
-            resolve=_default_resolver,
+            resolve=_ForwardRelationResolver(field_name, resolved_type),
         )
         return {camel_name: gql_field}
 
