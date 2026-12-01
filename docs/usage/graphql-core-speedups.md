@@ -112,6 +112,15 @@ The same script first times the middleware chains on the large query, with plain
   - "Without the observer" runs the same middleware in a `MiddlewareManager` subclass, which the
     view does not wrap.
 
+After 4.5.0 the observer got cheaper: the introspection and authentication middleware are no longer
+wrapped, and the other entries skip the per-call closure and inspections. In one interleaved run of
+the same script, the three together cost +1.34 ms (min 31.249, max 38.204 ms in that arm) against
++16.99 ms before, and the same chain without the observer cost +1.90 ms against +2.75 ms before. The
+observed and unobserved arms now overlap
+([before](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c86cf43.txt),
+[after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/middleware-cost/playground-c542874.txt)).
+The numbers above are from the 4.5.0 recording.
+
 Scoping removes both costs at once on documents that need no gate. Which middleware runs for which
 document, what always runs, and what is not scoped is described in
 [Which documents run the middleware](security.md#which-documents-run-the-middleware). In short:

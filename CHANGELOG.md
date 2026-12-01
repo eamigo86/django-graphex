@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixes and changes
+
+- The HTTP views' per-request coroutine observer costs far less per field call. The bundled
+  `DisableIntrospectionMiddleware` and `AuthenticatedFieldsMiddleware` only forward their next
+  result, so they are no longer wrapped, and the remaining entries share one hoisted check
+  instead of a closure and two inspections per call. Responses and the async refusal do not
+  change. On the playground's large list query with `middleware_for_document` off, the three
+  bundled middleware cost +1.34 ms per request instead of +16.99 ms, measured interleaved in
+  one run each on a loaded machine. The same chain in a manager the view does not wrap cost
+  +1.90 ms and +2.75 ms in those runs, so the observed and unobserved arms now sit within
+  each other's spread
+  ([before](benchmarks/results/middleware-cost/playground-c86cf43.txt),
+  [after](benchmarks/results/middleware-cost/playground-c542874.txt)).
+
 ## 4.5.0 — 2026-11-30
 
 No behavior changes: responses are unchanged.
