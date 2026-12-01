@@ -477,7 +477,8 @@ those bytes and must never rebuild them. See the full
 `workflow_dispatch` publishes only to TestPyPI. Production PyPI accepts only
 `refs/tags/v*` whose version matches `pyproject.toml`; Pages deploys the docs
 artifact validated before publication. A failed post-PyPI job is rerun for the
-same immutable tag—never move or recreate it.
+same immutable tag—never move or recreate it. Docs-only changes can be published
+between releases; see [Publishing the docs between releases](releasing.md#publishing-the-docs-between-releases).
 
 ### Installed-wheel release gate
 

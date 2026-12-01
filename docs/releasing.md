@@ -47,6 +47,17 @@ the production environment and the tagged Pages artifact; a tag name alone
 cannot promote a manual run. The version-match check still rejects a tag that
 does not match the package metadata before an artifact is built.
 
+## Publishing the docs between releases
+
+Release tags deploy the docs to GitHub Pages after PyPI. To publish them
+between releases, run Actions → Documentation validation (manual) → Run
+workflow with branch `main`: that run builds, checks and deploys the site. Any
+other branch only builds the `docs-preview` artifact. Both deploys share the
+`pages` concurrency group, so they never overlap.
+
+A manual deploy from `main` can publish docs for changes not yet on PyPI; the
+next release deploy overwrites it.
+
 ## Cumulative release-branch diff check
 
 Every release run finds the shared merge base of `origin/main` and `HEAD`, then

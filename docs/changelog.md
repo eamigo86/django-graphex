@@ -12,6 +12,11 @@ All notable changes to this library are documented here. The format is based on
     explains every change with before/after examples (install `django-graphex`,
     import `django_graphex`).
 
+## Unreleased
+
+- CI and docs only: the manual documentation workflow now deploys GitHub Pages when run from
+  `main`, so docs changes can be published without a release. Release tags still deploy the docs.
+
 ## 4.6.0 — 2026-12-01
 
 No behavior changes: responses are unchanged. The SSE and WebSocket transports run fewer of

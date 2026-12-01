@@ -255,15 +255,30 @@ def test_docs_are_built_before_publish_and_deployed_afterward() -> None:
 
 
 @requires_repo_paths(".github/workflows/cicd.yaml", ".github/workflows/docs.yml")
-def test_pages_deployment_exists_only_in_tag_release_workflow() -> None:
-    """The manual docs check cannot bypass successful tagged publication.
+def test_manual_docs_deploy_pages_only_from_main() -> None:
+    """The manual docs workflow deploys Pages from main and nowhere else.
 
-    This test protects the corresponding regression contract.
+    The Pages upload and deploy are guarded by the main ref, the preview
+    artifact stays available for any ref, and both deploy jobs share the
+    pages concurrency group so a manual and a release deploy never overlap.
     """
     manual = MANUAL_DOCS.read_text(encoding="utf-8")
-    assert "actions/deploy-pages@" not in manual
-    assert "actions/upload-pages-artifact@" not in manual
-    assert "name: docs-preview" in manual
+    guard = "if: github.ref == 'refs/heads/main'"
+    build, deploy = manual.split("\n  deploy:", 1)
+    assert "name: docs-preview" in build and guard not in build.split("Upload")[0]
+    assert re.search(rf"{guard}\n\s+uses: actions/upload-pages-artifact@", build)
+    # configure-pages would need a Pages permission the preview build must not hold.
+    assert "actions/configure-pages@" not in manual
+    assert guard in deploy.split("steps:", 1)[0]
+    assert "actions/deploy-pages@" in deploy
+    assert "pages: write" in deploy and "id-token: write" in deploy
+    assert "pages: write" not in build
+    assert "name: github-pages" in deploy
+    assert "url: ${{ steps.deployment.outputs.page_url }}" in deploy
+    assert "group: pages" in deploy and "cancel-in-progress: false" in deploy
+    release_deploy = _job("deploy-docs")
+    assert 'group: "pages"' in release_deploy
+    assert PRODUCTION_REF_GUARD in release_deploy
 
 
 @requires_repo_paths(".github/workflows/cicd.yaml", ".github/workflows/docs.yml")
