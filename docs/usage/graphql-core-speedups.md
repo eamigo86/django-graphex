@@ -209,7 +209,8 @@ ignores them.
 - **A document that needs a gate still pays for it.** It pays the middleware and the observer on
   every field, and `FastExecutor` stays on graphql-core's path. Examples are an introspection
   query, a logged-in user's private fields, or a custom directive.
-- **Subscriptions are not scoped.** The SSE and WebSocket transports run the full chain.
+- **Scoping is not measured on subscriptions.** The SSE and WebSocket transports scope the chain
+  like the HTTP views do, but the numbers on this page are HTTP requests.
 - **Small queries gain little.** Scoping saves about 7 % on the small query, and `FastExecutor`
   adds nothing measurable there.
 - **One machine.** All numbers come from one Apple M3 Max laptop. Measure your own queries before

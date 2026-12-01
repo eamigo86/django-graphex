@@ -66,6 +66,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "SubscriptionSpec",
     "build_middleware_manager",
+    "scope_middleware",
     "drive_subscription",
     "native_subscribe",
 ]
@@ -207,6 +208,38 @@ def build_middleware_manager() -> Any:
     if not middleware:
         return None
     return MiddlewareManager(*instantiate_middleware(middleware))
+
+
+def scope_middleware(
+    manager: Any, schema: "GraphQLSchema", document: "DocumentNode"
+) -> Any:
+    """Narrow a connection's middleware manager to what its document can use.
+
+    The HTTP views give "execute" only the stock gates a document can act on
+    ("middleware_for_document"); this applies the same rule to one subscription
+    operation, for its subscribe entry and every delivery pass. The result is
+    always a manager (an empty one when nothing is left), never "None", because
+    the subscribe resolver rebuilds the full chain when it finds no manager.
+
+    Args:
+        manager: The manager "build_middleware_manager" returned, or "None".
+        schema: The schema the operation executes against.
+        document: The parsed document the operation executes: the same object
+            given to "create_source_event_stream" and to the delivery "execute".
+
+    Returns:
+        "manager" itself when it is "None" or a "MiddlewareManager" subclass,
+        else a new "MiddlewareManager" without the stock entries the document
+        cannot use.
+    """
+    from graphql.execution.middleware import MiddlewareManager
+
+    from ..middleware import middleware_for_document
+
+    scoped = middleware_for_document(manager, schema, document)
+    if scoped is None or isinstance(scoped, MiddlewareManager):
+        return scoped
+    return MiddlewareManager(*scoped)
 
 
 # ---------------------------------------------------------------------------

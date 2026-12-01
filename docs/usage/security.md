@@ -371,8 +371,8 @@ except Exception:
 graphql-core calls every middleware on every field it resolves. The chain therefore
 costs time in proportion to the size of the response, even on a document where no
 gate has anything to do. The HTTP views (`BaseGraphQLView`, `GraphQLView` and
-`AuthenticatedGraphQLView`) give graphql-core, for each document, only the stock
-middleware that can act on it:
+`AuthenticatedGraphQLView`) and the SSE and WebSocket subscription transports give
+graphql-core, for each document, only the stock middleware that can act on it:
 
 | Middleware | Runs for a document with, in any operation or fragment |
 |---|---|
@@ -406,8 +406,16 @@ These always run, in their configured order:
 
 Limits:
 
-- Only the HTTP views scope the chain. The SSE and WebSocket transports run the full
-  chain, on the subscribe entry and on every delivered event.
+- The SSE and WebSocket transports serve only subscriptions. They scope the chain with
+  the operation's own document, parsed once per request or per `subscribe` message,
+  both on the subscribe entry and on every delivered event. The same narrowed chain is
+  used for both, and a gate that can act (an anonymous subscriber to a private field,
+  for example) still refuses exactly as before.
+- A subscription document can hold several operations. The names of the whole document
+  count, as they do over HTTP, so a gate is kept when any operation of the document
+  could need it.
+- A caller that runs a subscription field without either transport has no document at
+  hand where the chain is chosen, so it keeps the full configured chain.
 - A document that needs a gate still pays for it on every field it resolves.
 
 On the playground's large list query (1,143 field resolutions), scoping took a request
