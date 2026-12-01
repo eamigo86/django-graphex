@@ -10,7 +10,8 @@ the bundled middleware per document, as the HTTP views already did.
 - Forward foreign key and one-to-one fields whose target type has no `get_queryset` override are
   marked as plain attribute reads for graphql-core-speedups, so its native path reads them without
   calling a resolver. A target with a `get_queryset` override keeps its filtering resolver.
-  Responses do not change ([#278](https://github.com/eamigo86/django-graphex/pull/278)).
+  Whether a target overrides `get_queryset` is now checked once per field, on first use, instead
+  of on every call. Responses do not change ([#278](https://github.com/eamigo86/django-graphex/pull/278)).
 - The HTTP views' per-request coroutine observer costs far less per field call. The bundled
   `DisableIntrospectionMiddleware` and `AuthenticatedFieldsMiddleware` only forward their next
   result, so they are no longer wrapped, and the remaining entries share one hoisted check
