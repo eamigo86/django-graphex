@@ -22,6 +22,12 @@ GraphQL middleware only on documents it can act on.
 
 ## Results on the playground project
 
+!!! note "Reference figures"
+    The tables in this section are the playground measured with django-graphex 4.5.0 on an Apple
+    M3 Max. They are the reference for the middleware and scoping story and were not re-measured
+    for later releases. For what the released packages give on Linux, see
+    [Linux figures for the released packages](#linux-figures-for-the-released-packages).
+
 The views serve the [playground project](examples/playground.md) through the real `GraphQLView`:
 its settings, its schema with the three `DJANGO_GRAPHEX["MIDDLEWARE"]` entries, and its `seed`
 data, posted as JSON by an anonymous user. The large query lists the 60 published posts with
@@ -129,6 +135,24 @@ document, what always runs, and what is not scoped is described in
 - the authentication gate runs only for a private field name;
 - the directive middleware runs only for a custom directive.
 
+## Linux figures for the released packages
+
+The published benchmark batch of graphql-core-speedups 0.3.1 with django-graphex 4.6.0, both from
+PyPI, ran three times on GitHub-hosted Linux runners (AMD EPYC 7763, 7763 and 9V74; runs
+[46721406451](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721406451),
+[46721425510](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721425510) and
+[46721445289](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721445289)). It uses
+graphql-core-speedups' `bench/frameworks_perf.py` at `62220e9`. For django-graphex, `FastExecutor`
+made the large query 2.14–2.33× faster, the small query 1.039–1.046× and the mixed workload
+2.12–2.32×. The large request went from 715.1 to 314.1, 705.7 to 302.8 and 492.1 to 229.6 ms,
+without and with `FastExecutor`. With `FastExecutor`, the profile is `orm` 64.7–67.4 %, `execute`
+28.3–28.9 % and `json` 4.5–4.7 %. See
+[the results page](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#per-framework),
+and [where django-graphex's request goes](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#where-django-graphexs-request-goes).
+
+These are the reference for what the released packages give. The playground figures above measure
+the middleware and scoping change.
+
 ## Enable it
 
 Install it from PyPI. Prebuilt wheels cover Linux (x86-64, aarch64), macOS and Windows, so no Rust
@@ -194,11 +218,16 @@ on your own view subclass.
    - A forward foreign key or one-to-one field is marked too, when its target type does not override
      `get_queryset`: its resolver is then the same attribute read. A target with a `get_queryset`
      override keeps its filtering resolver, unmarked. The choice is made when the first execution
-     builds the plan and stays fixed after it. In graphql-core-speedups' framework benchmark (5,000
-     persons, each with four forward relations, `middleware=[]`), the request with `FastExecutor` went
-     from 211–222 ms to 159–173 ms, three alternating rounds on one loaded machine
-     ([before](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/speedups-relations/main-2207c7d-round1-harness.txt),
-     [after](https://github.com/eamigo86/django-graphex/blob/main/benchmarks/results/speedups-relations/branch-a4714b0-round1-harness.txt)).
+     builds the plan and stays fixed after it. Effect, from a Linux A/B recorded in
+     graphql-core-speedups
+     ([PR #22](https://github.com/eamigo86/graphql-core-speedups/tree/main/bench/results/v0.3/linux/ab-mapping-relations)):
+     three runs, each with four arms on one runner (with and without the change, with and without
+     the accelerator's matching change), each twice. On its large django-graphex query (5,000
+     persons, `middleware=[]`, page size 5,000), marking the forward relations alone made the
+     request 1.162–1.309× faster with `FastExecutor` (1.019–1.129× without it), and took the
+     `FastExecutor` speed-up from 1.763–1.867× to 2.02–2.18×. The profile's `execute` phase with
+     `FastExecutor` went from 96.2–165.7 ms to 54.3–83.5 ms, while `orm` stayed at 114–198 ms.
+     Small queries were unchanged (0.995–1.023×), and every pair answered identically.
    - Resolvers that convert a value or query the database stay unmarked, and graphql-core-speedups
      0.3.0 calls them from its native walk.
 2. **The view's `is_awaitable` hook is marked.** It carries
@@ -221,8 +250,8 @@ ignores them.
   like the HTTP views do, but the numbers on this page are HTTP requests.
 - **Small queries gain little.** Scoping saves about 7 % on the small query, and `FastExecutor`
   adds nothing measurable there.
-- **One machine.** All numbers come from one Apple M3 Max laptop. Measure your own queries before
-  relying on them.
+- **Two environments.** The playground tables come from one Apple M3 Max laptop, the Linux
+  figures from GitHub-hosted runners. Measure your own queries before relying on them.
 
 ## Why a separate library
 
