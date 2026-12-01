@@ -266,8 +266,9 @@ def test_manual_docs_deploy_pages_only_from_main() -> None:
     guard = "if: github.ref == 'refs/heads/main'"
     build, deploy = manual.split("\n  deploy:", 1)
     assert "name: docs-preview" in build and guard not in build.split("Upload")[0]
-    for action in ("configure-pages", "upload-pages-artifact"):
-        assert re.search(rf"{guard}\n\s+uses: actions/{action}@", build), action
+    assert re.search(rf"{guard}\n\s+uses: actions/upload-pages-artifact@", build)
+    # configure-pages would need a Pages permission the preview build must not hold.
+    assert "actions/configure-pages@" not in manual
     assert guard in deploy.split("steps:", 1)[0]
     assert "actions/deploy-pages@" in deploy
     assert "pages: write" in deploy and "id-token: write" in deploy
