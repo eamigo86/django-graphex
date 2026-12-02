@@ -138,18 +138,23 @@ document, what always runs, and what is not scoped is described in
 
 ## Linux figures for the released packages
 
-The published benchmark batch of graphql-core-speedups 0.3.1 with django-graphex 4.6.0, both from
-PyPI, ran three times on GitHub-hosted Linux runners (AMD EPYC 7763, 7763 and 9V74; runs
-[46721406451](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721406451),
-[46721425510](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721425510) and
-[46721445289](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46721445289)). It uses
-graphql-core-speedups' `bench/frameworks_perf.py` at `62220e9`. For django-graphex, `FastExecutor`
-made the large query 2.14–2.33× faster, the small query 1.039–1.046× and the mixed workload
-2.12–2.32×. The large request went from 715.1 to 314.1, 705.7 to 302.8 and 492.1 to 229.6 ms,
-without and with `FastExecutor`. With `FastExecutor`, the profile is `orm` 64.7–67.4 %, `execute`
-28.3–28.9 % and `json` 4.5–4.7 %. See
-[the results page](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#per-framework),
-and [where django-graphex's request goes](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#where-django-graphexs-request-goes).
+The latest benchmark batch of graphql-core-speedups 0.3.1 ran django-graphex at commit `24f9081`,
+the code released as 4.6.1, three times on GitHub-hosted Linux runners (AMD EPYC 9V74, 9V74 and
+7763; runs
+[46831608546](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46831608546),
+[46831619120](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46831619120) and
+[46831629661](https://github.com/eamigo86/graphql-core-speedups/actions/runs/46831629661)). It uses
+graphql-core-speedups' `bench/frameworks_perf.py` at `6b61e3f`. Every response was identical with
+and without `FastExecutor`. For django-graphex, `FastExecutor` made the large query 1.92–2.35×
+faster, the small query 1.047–1.055× and the mixed workload 1.99–2.33×. The large request went
+from 493.4 to 241.7, 526.1 to 273.5 and 670.3 to 285.8 ms, without and with `FastExecutor`. With
+`FastExecutor`, the profile is `orm` 63.7–66.2 %, `execute` 25.4–28.5 % and `json` 4.7–5.0 %.
+
+The gain is about 2× and not the 10–34× that the same frameworks reach with in-memory data, because
+loading the rows through Django's ORM costs the same with and without `FastExecutor`. The
+[results page](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#per-framework) has
+every framework's tables, explains each column and the Strawberry rows, and shows
+[where django-graphex's request goes](https://eamigo86.github.io/graphql-core-speedups/v0.3/results/#where-django-graphexs-request-goes).
 
 These are the reference for what the released packages give. The playground figures above measure
 the middleware and scoping change.
