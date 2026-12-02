@@ -23,7 +23,8 @@ All notable changes to this library are documented here. The format is based on
   beside a direct selection, now load the columns of both. The window prefetch loaded only the
   first selection's columns and the plain prefetch only the last one's, so the other selection
   fetched each missing column with one query per row: 17 statements instead of 2 for three
-  posts under each of five authors. The SQL of a single selection does not change.
+  posts under each of five authors. The SQL of a single selection does not change
+  ([#283](https://github.com/eamigo86/django-graphex/pull/283)).
 
 ### Documentation
 
