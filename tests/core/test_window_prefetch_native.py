@@ -425,6 +425,12 @@ def test_twin_selections_load_union_of_columns(shape: str, window: bool) -> None
     fragment beside a direct selection) share a prefetch narrowed to ONE
     selection's columns: the other selection then loads each missing column
     per row (N+1), and only for one order of the twins.
+
+    Args:
+        shape: Key into "_TWIN_QUERIES": aliases, or a fragment beside a
+            direct selection.
+        window: Whether the window prefetch is enabled; False takes the
+            plain prefetch path.
     """
     from django.db import connection
     from django.test.utils import CaptureQueriesContext, override_settings
