@@ -122,7 +122,12 @@ def _build_native_nested_schema_in_isolation(
     _PostList = _make_django_type(
         "_WU6bPostList",
         DjangoListObjectType,
-        {"model": Post, "pagination": pagination, "registry": reg},
+        {
+            "model": Post,
+            "pagination": pagination,
+            "filter_fields": {"title": ["icontains"]},
+            "registry": reg,
+        },
     )
     _AuthorType = _make_django_type(
         "_WU6bAuthorType",
@@ -471,10 +476,23 @@ def test_twin_selections_load_union_of_columns(shape: str, window: bool) -> None
 _COMPUTED_TWIN = (
     'b: posts { results(limit: 3, offset: 0, ordering: "title") { title excerpt } }'
 )
+_FILTERED = 'posts(filter: {title: {icontains: "post0"}})'
 _COMPUTED_TWIN_QUERIES = {
     "aliases": (
         "{ authors { results { name %s %s } } }" % (_NARROW_TWIN, _COMPUTED_TWIN),
         "{ authors { results { name %s %s } } }" % (_COMPUTED_TWIN, _NARROW_TWIN),
+    ),
+    "filtered_aliases": (
+        "{ authors { results { name %s %s } } }"
+        % (
+            _NARROW_TWIN.replace("posts", _FILTERED),
+            _COMPUTED_TWIN.replace("posts", _FILTERED),
+        ),
+        "{ authors { results { name %s %s } } }"
+        % (
+            _COMPUTED_TWIN.replace("posts", _FILTERED),
+            _NARROW_TWIN.replace("posts", _FILTERED),
+        ),
     ),
     "fragment": (
         "{ authors { results { name ...Narrow %s } } }"
@@ -496,8 +514,8 @@ def test_twin_with_a_computed_field_loads_every_column(
     prefetch: it then loads the missing column once per row, in both orders.
 
     Args:
-        shape: Key into "_COMPUTED_TWIN_QUERIES": aliases, or a fragment beside
-            a direct selection.
+        shape: Key into "_COMPUTED_TWIN_QUERIES": aliases, the same aliases
+            with one filter, or a fragment beside a direct selection.
         window: Whether the window prefetch is enabled; False takes the
             plain prefetch path.
     """
@@ -507,8 +525,11 @@ def test_twin_with_a_computed_field_loads_every_column(
     schema = _build_native_nested_schema()
 
     with override_settings(DJANGO_GRAPHEX={"OPTIMIZE_NESTED_PAGINATION": window}):
+        alone = _COMPUTED_TWIN
+        if shape == "filtered_aliases":
+            alone = alone.replace("posts", _FILTERED)
         _, alone_sql = _run_captured(
-            schema, "{ authors { results { name %s } } }" % _COMPUTED_TWIN
+            schema, "{ authors { results { name %s } } }" % alone
         )
         runs = [_run_captured(schema, q) for q in _COMPUTED_TWIN_QUERIES[shape]]
 
