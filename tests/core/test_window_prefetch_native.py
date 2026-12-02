@@ -85,7 +85,7 @@ def _build_native_nested_schema_in_isolation(
     """
     from graphql import GraphQLSchema
 
-    from django_graphex.core import ObjectType
+    from django_graphex.core import CharField, ObjectType
     from django_graphex.core.registry_compiler import compile_all_outputs
     from django_graphex.core.schema_compiler import compile_native_root
     from django_graphex.fields import (
@@ -100,8 +100,24 @@ def _build_native_nested_schema_in_isolation(
     if pagination is None:
         pagination = LimitOffsetGraphqlPagination(default_limit=5, max_limit=100)
 
+    def resolve_excerpt(root: Post, info: object) -> str:
+        """Read a model column the row selection does not name.
+
+        Args:
+            root: The post being resolved.
+            info: The GraphQL resolve info (unused).
+
+        Returns:
+            The first ten characters of the body.
+        """
+        return root.body[:10]
+
     _PostType = _make_django_type(
-        "_WU6bPostType", DjangoObjectType, {"model": Post, "registry": reg}
+        "_WU6bPostType",
+        DjangoObjectType,
+        {"model": Post, "registry": reg},
+        excerpt=CharField(),
+        resolve_excerpt=staticmethod(resolve_excerpt),
     )
     _PostList = _make_django_type(
         "_WU6bPostList",
@@ -450,6 +466,58 @@ def test_twin_selections_load_union_of_columns(shape: str, window: bool) -> None
     (narrow_first, narrow_sql), (wide_first, wide_sql) = runs
     assert len(narrow_sql) == len(wide_sql), "\n".join(narrow_sql + ["---"] + wide_sql)
     assert narrow_first == wide_first
+
+
+_COMPUTED_TWIN = (
+    'b: posts { results(limit: 3, offset: 0, ordering: "title") { title excerpt } }'
+)
+_COMPUTED_TWIN_QUERIES = {
+    "aliases": (
+        "{ authors { results { name %s %s } } }" % (_NARROW_TWIN, _COMPUTED_TWIN),
+        "{ authors { results { name %s %s } } }" % (_COMPUTED_TWIN, _NARROW_TWIN),
+    ),
+    "fragment": (
+        "{ authors { results { name ...Narrow %s } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_COMPUTED_TWIN, _NARROW_TWIN),
+        "{ authors { results { name %s ...Narrow } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_COMPUTED_TWIN, _NARROW_TWIN),
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("window", [True, False], ids=["window", "plain"])
+@pytest.mark.parametrize("shape", list(_COMPUTED_TWIN_QUERIES))
+def test_twin_with_a_computed_field_loads_every_column(
+    shape: str, window: bool
+) -> None:
+    """Ships broken if a twin that cannot be narrowed (a computed field whose
+    resolver reads a model column) is served by the other twin's narrowed
+    prefetch: it then loads the missing column once per row, in both orders.
+
+    Args:
+        shape: Key into "_COMPUTED_TWIN_QUERIES": aliases, or a fragment beside
+            a direct selection.
+        window: Whether the window prefetch is enabled; False takes the
+            plain prefetch path.
+    """
+    from django.test.utils import override_settings
+
+    _seed(num_authors=5, posts_each=8)
+    schema = _build_native_nested_schema()
+
+    with override_settings(DJANGO_GRAPHEX={"OPTIMIZE_NESTED_PAGINATION": window}):
+        _, alone_sql = _run_captured(
+            schema, "{ authors { results { name %s } } }" % _COMPUTED_TWIN
+        )
+        runs = [_run_captured(schema, q) for q in _COMPUTED_TWIN_QUERIES[shape]]
+
+    (narrow_first, narrow_sql), (computed_first, computed_sql) = runs
+    for sql in (narrow_sql, computed_sql):
+        assert len(sql) == len(alone_sql), "\n".join(sql + ["---"] + alone_sql)
+    assert narrow_first == computed_first
+    first_posts = narrow_first["authors"]["results"][0]["b"]["results"]
+    assert [post["excerpt"] for post in first_posts] == [""] * 3
 
 
 # ---------------------------------------------------------------------------
