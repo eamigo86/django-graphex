@@ -2616,7 +2616,7 @@ class TestFullLoadSiblingIsolation(TestCase):
 
         This test breaks if either branch's isolation regresses: the
         concrete-leaf branch must stay narrowable, and the @property-leaf
-        branch must stay full-load (omitted from the plan map).
+        branch must stay full-load (emitted as the bare lookup string).
         """
         from .models import Author, Post
 
@@ -2638,15 +2638,15 @@ class TestFullLoadSiblingIsolation(TestCase):
         )
 
         # Via _collect_prefetch_only_sets on Post: 'tags' (concrete) is narrowable;
-        # 'co_authors' (@property) is omitted from the map (full-load).
+        # 'co_authors' (@property) records a full load, emitted as a bare string.
         sel, frags = _parse("{ p { tags { label } co_authors { display_name } } }")
         only_map = _collect_prefetch_only_sets(Post, sel, frags)
 
         self.assertIn("tags", only_map, "tags (concrete leaf) must be narrowable")
-        self.assertNotIn(
+        self.assertEqual(
+            _narrow_plain_prefetch(Post, "co_authors", only_map),
             "co_authors",
-            only_map,
-            "co_authors (@property leaf) must be omitted from map (full-load)",
+            "co_authors (@property leaf) must stay a full-load bare string",
         )
 
 

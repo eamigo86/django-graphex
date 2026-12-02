@@ -190,6 +190,8 @@ stay correct it is **conservative**:
   small set of forward-FK heads is added back to the child `select_related` so
   the narrowing does not re-introduce an N+1. A child whose sub-selection hits a
   computed / property leaf is full-loaded (bare-string prefetch, no `.only()`).
+  Two selections of one relation (aliases, or a fragment beside a direct
+  selection) share one prefetch, so when either of them is full-loaded, both are.
 
 !!! warning "Models with properties / custom resolvers"
     `.only()` defers the columns you did not request. If a model **property**,

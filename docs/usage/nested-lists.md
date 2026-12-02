@@ -249,7 +249,9 @@ returned.
       configured `ordering=` names a projected-away column declines here too:
       that costs the optimization on exactly that configuration, never
       correctness;
-    - the sub-selection is a **full-load** (an unknown/computed/property leaf);
+    - the sub-selection is a **full-load** (an unknown/computed/property leaf),
+      or another selection of the same rows is (an alias, or a fragment beside a
+      direct selection): they share one prefetch, so none of them uses the window;
     - the filter (or an `optimize_<field>` hook) forces `.distinct()`;
     - the relation was **not prefetched at all** — e.g.
       `DJANGO_GRAPHEX["OPTIMIZE_QUERYSET"] = False`, which uses a per-parent

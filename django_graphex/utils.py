@@ -2500,8 +2500,10 @@ def _collect_prefetch_only_sets(
                     child_graphene_type=child_graphene_for_plan,
                     fmap_cache=fmap_cache,
                 )
-                if plan is not None:
-                    _merge_prefetch_plans(_out, {lookup: plan})
+                # An empty plan records a full load (see the prefetch branch).
+                _merge_prefetch_plans(
+                    _out, {lookup: plan or PrefetchPlan(only_cols=[], child_select=[])}
+                )
             continue
 
         # kind == "prefetch": reverse FK / forward M2M / reverse M2M / GenericRelation
@@ -2525,8 +2527,12 @@ def _collect_prefetch_only_sets(
             child_graphene_type=child_graphene,
             fmap_cache=fmap_cache,
         )
-        if plan is not None:
-            _merge_prefetch_plans(_out, {lookup: plan})
+        # No plan means this selection needs every column. Record that as an
+        # empty plan: it absorbs a narrower plan of another selection of the
+        # same relation, and on its own it still emits the bare lookup.
+        _merge_prefetch_plans(
+            _out, {lookup: plan or PrefetchPlan(only_cols=[], child_select=[])}
+        )
 
     _merge_prefetch_plans(target_out, _out)
     return target_out
@@ -2923,6 +2929,7 @@ def _walk_filtered_prefetches(
     _fmap_cache: dict[tuple[int, str], Any] | None = None,
     _seen: set[tuple[int, int, type[Model] | None, str]] | None = None,
     source_alias: str | None = None,
+    _declined: set[tuple[str, tuple[bool, str, str]]] | None = None,
 ) -> None:
     """Collect filtered Prefetch objects for nested list fields with filters.
 
@@ -2942,9 +2949,14 @@ def _walk_filtered_prefetches(
             _relation_field_map).
         _seen: Selection contexts already expanded for these bound variables.
         source_alias: Database alias of the source queryset for M2M prefetches.
+        _declined: The (lookup, row set) pairs whose window prefetch a
+            selection declined; every selection of that row set then takes
+            the plain path.
     """
     if _seen is None:
         _seen = set()
+    if _declined is None:
+        _declined = set()
     context = (id(selection_set), id(gql_type), model, prefix)
     if context in _seen:
         return
@@ -2981,6 +2993,7 @@ def _walk_filtered_prefetches(
                     hook_map=hook_map,
                     _fmap_cache=_fmap_cache,
                     _seen=_seen,
+                    _declined=_declined,
                     source_alias=source_alias,
                 )
             continue
@@ -3009,6 +3022,7 @@ def _walk_filtered_prefetches(
                 hook_map=hook_map,
                 _fmap_cache=_fmap_cache,
                 _seen=_seen,
+                _declined=_declined,
                 source_alias=source_alias,
             )
             continue
@@ -3093,7 +3107,9 @@ def _walk_filtered_prefetches(
                 # ONE window prefetch, so that prefetch must load the columns
                 # of every twin: build it from the union of their row
                 # selections and let it replace the twin's. It keeps the window
-                # counts when any twin selects "totalCount".
+                # counts when any twin selects "totalCount". When one twin
+                # cannot use a window (a computed field needs every column),
+                # none of them does: they all share the plain prefetch.
                 twin_at = next(
                     (
                         i
@@ -3118,23 +3134,25 @@ def _walk_filtered_prefetches(
 
                 # Phase E (AC1): pass hook + info into build_window_prefetch so the
                 # hook is applied on the filter-applied base qs before pre-check 7.
-                pf = inst.build_window_prefetch(
-                    lookup,
-                    filter_value,
-                    slice_tuple,
-                    related_field,
-                    sub_selection,
-                    info.fragments or {},
-                    child_gql_type=inner_gql,
-                    child_graphene_type=inner_graphene,
-                    hook=hook,
-                    info=info,
-                    with_total=_selects_total_count(field, sub_gql, info)
-                    or (
-                        twin_at is not None
-                        and bool(getattr(out[twin_at], "_gqx_cnt_attr", None))
-                    ),
-                )
+                pf = None
+                if (lookup, row_set) not in _declined:
+                    pf = inst.build_window_prefetch(
+                        lookup,
+                        filter_value,
+                        slice_tuple,
+                        related_field,
+                        sub_selection,
+                        info.fragments or {},
+                        child_gql_type=inner_gql,
+                        child_graphene_type=inner_graphene,
+                        hook=hook,
+                        info=info,
+                        with_total=_selects_total_count(field, sub_gql, info)
+                        or (
+                            twin_at is not None
+                            and bool(getattr(out[twin_at], "_gqx_cnt_attr", None))
+                        ),
+                    )
                 if pf is not None:
                     # Tag the parent model+lookup so list_resolver can distinguish
                     # a window-sliced empty cache from a zero-child empty cache.
@@ -3160,12 +3178,18 @@ def _walk_filtered_prefetches(
                             hook_map=hook_map,
                             _fmap_cache=_fmap_cache,
                             _seen=_seen,
+                            _declined=_declined,
                             source_alias=source_alias,
                         )
                     continue
                 # Window path declined (pre-checks failed) → fall through to plain path.
                 # The hook will be re-applied below on whichever plain path is taken.
                 # is_window=False on the plain fallback (FINAL path taken).
+                # Every twin of this row set follows it: drop the window prefetch
+                # an earlier twin built, and let no later twin build one.
+                _declined.add((lookup, row_set))
+                if twin_at is not None:
+                    del out[twin_at]
 
             # A destination scope also needs a dedicated prefetch when the
             # client supplied no filter. Keeping it in to_attr prevents an
@@ -3225,6 +3249,7 @@ def _walk_filtered_prefetches(
                     hook_map=hook_map,
                     _fmap_cache=_fmap_cache,
                     _seen=_seen,
+                    _declined=_declined,
                     source_alias=source_alias,
                 )
             continue
@@ -3246,6 +3271,7 @@ def _walk_filtered_prefetches(
                     hook_map=hook_map,
                     _fmap_cache=_fmap_cache,
                     _seen=_seen,
+                    _declined=_declined,
                     source_alias=source_alias,
                 )
             continue
@@ -3263,6 +3289,7 @@ def _walk_filtered_prefetches(
                 hook_map=hook_map,
                 _fmap_cache=_fmap_cache,
                 _seen=_seen,
+                _declined=_declined,
                 source_alias=source_alias,
             )
 

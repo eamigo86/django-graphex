@@ -12,6 +12,17 @@ All notable changes to this library are documented here. The format is based on
     explains every change with before/after examples (install `django-graphex`,
     import `django_graphex`).
 
+## Unreleased
+
+### Fixes and changes
+
+- Two selections of one nested list that share a prefetch, where one of them selects a computed
+  field (a field whose resolver can read any model column), now load every column for both. The
+  shared prefetch was narrowed to the other selection's columns, so the computed field loaded each
+  missing column with one query per row, in either order: 17 statements instead of 2 for three
+  posts under each of five authors. A window-paginated list in that case uses the plain prefetch,
+  as a single selection with a computed field already did.
+
 ## 4.6.1 — 2026-12-02
 
 Responses do not change. A nested list that does not select `totalCount` no longer computes its
