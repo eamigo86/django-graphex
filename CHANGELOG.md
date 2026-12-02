@@ -11,8 +11,14 @@
   `totalCount`: the `COUNT(*) OVER` column of the window prefetch and the count subquery on the
   parent query that answers an empty page. A nested list that does not ask for `totalCount` now
   runs neither, and its total is counted only if something reads it. Responses do not change.
-  When two aliases of one relation share a prefetch and only one of them selects `totalCount`, its
-  total comes from the parent's count subquery, still without a query per parent.
+  When several selections of one relation share a prefetch, it carries the counts if any of them
+  selects `totalCount` ([#282](https://github.com/eamigo86/django-graphex/pull/282)).
+- Two selections of one nested list that share a prefetch, such as two aliases or a fragment
+  beside a direct selection, now load the columns of both. The window prefetch loaded only the
+  first selection's columns and the plain prefetch only the last one's, so the other selection
+  fetched each missing column with one query per row: 17 statements instead of 2 for three
+  posts under each of five authors. The SQL of a single selection does not change
+  ([#283](https://github.com/eamigo86/django-graphex/pull/283)).
 
 ### Documentation
 

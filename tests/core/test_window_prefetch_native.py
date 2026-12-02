@@ -395,6 +395,64 @@ def test_native_nested_cursor_falls_back_without_window() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Twin selections of one nested list share a prefetch: it must load the UNION
+# of their columns, whichever twin comes first.
+# ---------------------------------------------------------------------------
+
+_NARROW_TWIN = 'a: posts { results(limit: 3, offset: 0, ordering: "title") { title } }'
+_WIDE_TWIN = (
+    'b: posts { results(limit: 3, offset: 0, ordering: "title") { title body } }'
+)
+_TWIN_QUERIES = {
+    "aliases": (
+        "{ authors { results { name %s %s } } }" % (_NARROW_TWIN, _WIDE_TWIN),
+        "{ authors { results { name %s %s } } }" % (_WIDE_TWIN, _NARROW_TWIN),
+    ),
+    "fragment": (
+        "{ authors { results { name ...Narrow %s } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_WIDE_TWIN, _NARROW_TWIN),
+        "{ authors { results { name %s ...Narrow } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_WIDE_TWIN, _NARROW_TWIN),
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("window", [True, False], ids=["window", "plain"])
+@pytest.mark.parametrize("shape", list(_TWIN_QUERIES))
+def test_twin_selections_load_union_of_columns(shape: str, window: bool) -> None:
+    """Ships broken if two selections of one nested list (aliases, or a
+    fragment beside a direct selection) share a prefetch narrowed to ONE
+    selection's columns: the other selection then loads each missing column
+    per row (N+1), and only for one order of the twins.
+
+    Args:
+        shape: Key into "_TWIN_QUERIES": aliases, or a fragment beside a
+            direct selection.
+        window: Whether the window prefetch is enabled; False takes the
+            plain prefetch path.
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext, override_settings
+    from graphql import graphql_sync
+
+    _seed(num_authors=5, posts_each=8)
+    schema = _build_native_nested_schema()
+
+    runs = []
+    with override_settings(DJANGO_GRAPHEX={"OPTIMIZE_NESTED_PAGINATION": window}):
+        for query in _TWIN_QUERIES[shape]:
+            with CaptureQueriesContext(connection) as ctx:
+                result = graphql_sync(schema, query)
+            assert result.errors is None, result.errors
+            runs.append((result.data, [q["sql"] for q in ctx.captured_queries]))
+
+    (narrow_first, narrow_sql), (wide_first, wide_sql) = runs
+    assert len(narrow_sql) == len(wide_sql), "\n".join(narrow_sql + ["---"] + wide_sql)
+    assert narrow_first == wide_first
+
+
+# ---------------------------------------------------------------------------
 # Counts on demand: "_gqx_total" and the #64 "_gqx_cnt_" subquery exist only to
 # answer "totalCount", so a nested list that does not select it pays for neither.
 # ---------------------------------------------------------------------------
@@ -507,9 +565,10 @@ def test_two_aliases_only_one_selects_total_count_keeps_counts() -> None:
         f"b: posts {{ results{args} {{ title }} totalCount }} "
         "} } }",
     )
-    # The shared prefetch is the first alias's (no window total); the total
-    # rides the parent's #64 count subquery instead.
-    assert "_GQX_CNT_" in "\n".join(sql)
+    # The twin rebuilds the shared prefetch with both counts.
+    joined = "\n".join(sql)
+    assert "COUNT(*) OVER" in joined, joined
+    assert "_GQX_CNT_" in joined, joined
     for node in _posts_nodes(data, "b"):
         assert node["totalCount"] == 8
         assert len(node["results"]) == 3
@@ -548,8 +607,8 @@ def test_two_aliases_total_on_narrower_second_keeps_first_columns() -> None:
 
 @pytest.mark.django_db
 def test_two_aliases_total_count_on_first_only_keeps_counts() -> None:
-    """Ships broken if the merge keeps the later, count-less alias instead of
-    the one that selects "totalCount".
+    """Ships broken if the later, count-less alias rebuilds the shared prefetch
+    without the counts the first alias selects.
     """
     _seed(num_authors=2, posts_each=6)
     schema = _build_native_nested_schema()
@@ -561,6 +620,7 @@ def test_two_aliases_total_count_on_first_only_keeps_counts() -> None:
         f"b: posts {{ results{args} {{ title }} }} "
         "} } }",
     )
+    assert "COUNT(*) OVER" in "\n".join(sql)
     assert [n["totalCount"] for n in _posts_nodes(data, "a")] == [6, 6]
     assert len(sql) <= 4, sql
 
