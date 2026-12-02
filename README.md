@@ -59,15 +59,15 @@ AST builders or subscription transports, and the
 
 ```bash
 # uv (recommended)
-uv add "django-graphex==4.6.1"
+uv add "django-graphex==4.6.2"
 # real-time subscriptions (adds Django Channels 4):
-uv add "django-graphex[subscriptions]==4.6.1"
+uv add "django-graphex[subscriptions]==4.6.2"
 ```
 
 ```bash
 # pip
-pip install "django-graphex==4.6.1"
-pip install "django-graphex[subscriptions]==4.6.1"
+pip install "django-graphex==4.6.2"
+pip install "django-graphex[subscriptions]==4.6.2"
 ```
 
 The base install never imports `channels`; only the `subscriptions` extra does.
