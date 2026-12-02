@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 4.6.2 — 2026-12-02
+
+Responses do not change. Two selections of one nested list, where one of them selects a
+computed field, no longer fetch missing columns one row at a time.
 
 ### Fixes and changes
 
@@ -9,7 +12,8 @@
   shared prefetch was narrowed to the other selection's columns, so the computed field loaded each
   missing column with one query per row, in either order: 17 statements instead of 2 for three
   posts under each of five authors. A window-paginated list in that case uses the plain prefetch,
-  as a single selection with a computed field already did.
+  as a single selection with a computed field already did
+  ([#285](https://github.com/eamigo86/django-graphex/pull/285)).
 
 ## 4.6.1 — 2026-12-02
 

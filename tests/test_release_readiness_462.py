@@ -1,4 +1,4 @@
-"""Contracts for the 4.6.1 release metadata and notes."""
+"""Contracts for the 4.6.2 release metadata and notes."""
 
 import tomllib
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 from tests._repo_only import requires_repo_paths
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "4.6.1"
+VERSION = "4.6.2"
 DATE = "2026-12-02"
 FLOOR = "graphql-core>=3.3.1,<3.4"
 
@@ -53,16 +53,16 @@ def test_install_snippets_name_the_current_version() -> None:
         text = (ROOT / relative).read_text(encoding="utf-8")
         assert f'pip install "django-graphex=={VERSION}"' in text
         assert f'uv add "django-graphex[subscriptions]=={VERSION}"' in text
-        assert 'django-graphex==4.6.0"' not in text
-        assert 'django-graphex[subscriptions]==4.6.0"' not in text
+        assert 'django-graphex==4.6.1"' not in text
+        assert 'django-graphex[subscriptions]==4.6.1"' not in text
         assert FLOOR in text
 
 
-def test_changelog_dates_the_release_above_4_6_0() -> None:
-    """Date the 4.6.1 section and keep 4.6.0 directly below it.
+def test_changelog_dates_the_release_above_4_6_1() -> None:
+    """Date the 4.6.2 section and keep 4.6.1 directly below it.
 
-    Both changelog copies list 4.6.1 and then 4.6.0, and the section names the
-    two pull requests by number.
+    Both changelog copies list 4.6.2 and then 4.6.1, and the section names the
+    pull request by number.
     """
     for relative in ("CHANGELOG.md", "docs/changelog.md"):
         notes = (ROOT / relative).read_text(encoding="utf-8")
@@ -70,10 +70,9 @@ def test_changelog_dates_the_release_above_4_6_0() -> None:
         start = headings.index(f"## {VERSION} — {DATE}")
         assert headings[start : start + 2] == [
             f"## {VERSION} — {DATE}",
-            "## 4.6.0 — 2026-12-01",
+            "## 4.6.1 — 2026-12-02",
         ]
         section = notes.split(headings[start], maxsplit=1)[1].split(
             headings[start + 1]
         )[0]
-        for number in ("#282", "#283"):
-            assert number in section
+        assert "#285" in section
