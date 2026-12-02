@@ -469,6 +469,9 @@ _TOTAL_SELECTIONS = {
 def test_window_with_total_count_keeps_both_counts(shape: str) -> None:
     """Ships broken if a nested page that selects "totalCount" (directly, by
     alias or through an inline or named fragment) loses a count or its value.
+
+    Args:
+        shape: The key of the "totalCount" selection shape under test.
     """
     _seed(num_authors=3, posts_each=8)
     schema = _build_native_nested_schema()
@@ -612,3 +615,20 @@ def test_non_empty_page_with_total_count_unchanged() -> None:
     assert [n["totalCount"] for n in _posts_nodes(data)] == [8, 8, 8]
     assert [len(n["results"]) for n in _posts_nodes(data)] == [2, 2, 2]
     assert len(sql) <= 4, sql
+
+
+@pytest.mark.parametrize("has_type", [False, True])
+def test_unreadable_selection_keeps_the_counts(has_type: bool) -> None:
+    """Ships broken if a selection the optimizer cannot read (no wrapper type,
+    or a field node without a selection set) drops the window counts.
+
+    Args:
+        has_type: Whether a wrapper type is passed while the selection is missing.
+    """
+    from graphql import FieldNode, GraphQLField, GraphQLInt, GraphQLObjectType, NameNode
+
+    from django_graphex.utils import _selects_total_count
+
+    wrapper = GraphQLObjectType("W", {"totalCount": GraphQLField(GraphQLInt)})
+    field = FieldNode(name=NameNode(value="posts"), selection_set=None)
+    assert _selects_total_count(field, wrapper if has_type else None, None) is True
