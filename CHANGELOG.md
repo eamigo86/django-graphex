@@ -7,6 +7,12 @@
 
 ### Fixes and changes
 
+- A window-paginated nested list adds its two per-parent counts only when it selects
+  `totalCount`: the `COUNT(*) OVER` column of the window prefetch and the count subquery on the
+  parent query that answers an empty page. A nested list that does not ask for `totalCount` now
+  runs neither, and its total is counted only if something reads it. Responses do not change.
+  When several selections of one relation share a prefetch, it carries the counts if any of them
+  selects `totalCount` ([#282](https://github.com/eamigo86/django-graphex/pull/282)).
 - Two selections of one nested list that share a prefetch, such as two aliases or a fragment
   beside a direct selection, now load the columns of both. The window prefetch loaded only the
   first selection's columns and the plain prefetch only the last one's, so the other selection

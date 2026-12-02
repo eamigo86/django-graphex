@@ -2881,6 +2881,36 @@ def _walk_window_params(
     return (slice_tuple, results_field_node, page_args, paginator)
 
 
+def _selects_total_count(
+    field: Any, sub_gql: GraphQLObjectType | None, info: GraphQLResolveInfo
+) -> bool:
+    """Tell whether a nested list selection asks for "totalCount".
+
+    Looks through aliases, inline fragments and named fragments. Conservative:
+    an unreadable selection counts as selecting it, so the counts are kept.
+
+    Args:
+        field: The FieldNode of the nested list.
+        sub_gql: The GraphQL type of the nested list wrapper.
+        info: The GraphQL resolve info.
+
+    Returns:
+        False only when the selection is readable and lacks "totalCount".
+    """
+    if sub_gql is None or getattr(field, "selection_set", None) is None:
+        return True
+    return any(
+        node.name.value in ("totalCount", "total_count")
+        for node in _iter_unique_promotion_fields(
+            field.selection_set,
+            sub_gql,
+            info.schema,
+            info.fragments,
+            info.variable_values,
+        )
+    )
+
+
 def _walk_filtered_prefetches(
     gql_type: GraphQLObjectType | None,
     model: type[Model] | None,
@@ -3062,7 +3092,8 @@ def _walk_filtered_prefetches(
                 # A twin with the same row set (an alias, a fragment) shares
                 # ONE window prefetch, so that prefetch must load the columns
                 # of every twin: build it from the union of their row
-                # selections and let it replace the twin's.
+                # selections and let it replace the twin's. It keeps the window
+                # counts when any twin selects "totalCount".
                 twin_at = next(
                     (
                         i
@@ -3098,6 +3129,11 @@ def _walk_filtered_prefetches(
                     child_graphene_type=inner_graphene,
                     hook=hook,
                     info=info,
+                    with_total=_selects_total_count(field, sub_gql, info)
+                    or (
+                        twin_at is not None
+                        and bool(getattr(out[twin_at], "_gqx_cnt_attr", None))
+                    ),
                 )
                 if pf is not None:
                     # Tag the parent model+lookup so list_resolver can distinguish
