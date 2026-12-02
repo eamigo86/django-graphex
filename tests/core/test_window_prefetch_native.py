@@ -392,3 +392,55 @@ def test_native_nested_cursor_falls_back_without_window() -> None:
         "Cursor nested list must NOT use the window optimizer (keyset opaque); "
         "got ROW_NUMBER() SQL:\n" + "\n".join(sql_list)
     )
+
+
+# ---------------------------------------------------------------------------
+# Twin selections of one nested list share a prefetch: it must load the UNION
+# of their columns, whichever twin comes first.
+# ---------------------------------------------------------------------------
+
+_NARROW_TWIN = 'a: posts { results(limit: 3, offset: 0, ordering: "title") { title } }'
+_WIDE_TWIN = (
+    'b: posts { results(limit: 3, offset: 0, ordering: "title") { title body } }'
+)
+_TWIN_QUERIES = {
+    "aliases": (
+        "{ authors { results { name %s %s } } }" % (_NARROW_TWIN, _WIDE_TWIN),
+        "{ authors { results { name %s %s } } }" % (_WIDE_TWIN, _NARROW_TWIN),
+    ),
+    "fragment": (
+        "{ authors { results { name ...Narrow %s } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_WIDE_TWIN, _NARROW_TWIN),
+        "{ authors { results { name %s ...Narrow } } }"
+        " fragment Narrow on _WU6bAuthorType { %s }" % (_WIDE_TWIN, _NARROW_TWIN),
+    ),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("window", [True, False], ids=["window", "plain"])
+@pytest.mark.parametrize("shape", list(_TWIN_QUERIES))
+def test_twin_selections_load_union_of_columns(shape: str, window: bool) -> None:
+    """Ships broken if two selections of one nested list (aliases, or a
+    fragment beside a direct selection) share a prefetch narrowed to ONE
+    selection's columns: the other selection then loads each missing column
+    per row (N+1), and only for one order of the twins.
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext, override_settings
+    from graphql import graphql_sync
+
+    _seed(num_authors=5, posts_each=8)
+    schema = _build_native_nested_schema()
+
+    runs = []
+    with override_settings(DJANGO_GRAPHEX={"OPTIMIZE_NESTED_PAGINATION": window}):
+        for query in _TWIN_QUERIES[shape]:
+            with CaptureQueriesContext(connection) as ctx:
+                result = graphql_sync(schema, query)
+            assert result.errors is None, result.errors
+            runs.append((result.data, [q["sql"] for q in ctx.captured_queries]))
+
+    (narrow_first, narrow_sql), (wide_first, wide_sql) = runs
+    assert len(narrow_sql) == len(wide_sql), "\n".join(narrow_sql + ["---"] + wide_sql)
+    assert narrow_first == wide_first
