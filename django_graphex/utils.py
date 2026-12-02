@@ -2317,13 +2317,12 @@ def _collect_prefetch_only_sets(
         _memo = {}
     context = (id(selection_set), model, _prefix, id(gql_type))
     if context in _memo:
-        _out.update(_memo[context])
+        _merge_prefetch_plans(_out, _memo[context])
         return _out
     if not _within_work_budget(fmap_cache, "prefetch_only", model):
         return _out
     # The context's effect is independent of entries already in the caller's
-    # map. Keep it local so a later repeated spread can restore overwritten
-    # plans, even when its first write happened to equal the prior value.
+    # map. Keep it local so a repeated spread can merge the same plans again.
     target_out = _out
     _out = {}
     _memo[context] = _out
@@ -2502,7 +2501,7 @@ def _collect_prefetch_only_sets(
                     fmap_cache=fmap_cache,
                 )
                 if plan is not None:
-                    _out[lookup] = plan
+                    _merge_prefetch_plans(_out, {lookup: plan})
             continue
 
         # kind == "prefetch": reverse FK / forward M2M / reverse M2M / GenericRelation
@@ -2527,10 +2526,45 @@ def _collect_prefetch_only_sets(
             fmap_cache=fmap_cache,
         )
         if plan is not None:
-            _out[lookup] = plan
+            _merge_prefetch_plans(_out, {lookup: plan})
 
-    target_out.update(_out)
+    _merge_prefetch_plans(target_out, _out)
     return target_out
+
+
+def _merge_prefetch_plans(
+    target: dict[str, PrefetchPlan], plans: dict[str, PrefetchPlan]
+) -> None:
+    """Merge "plans" into "target", unioning two plans for one lookup.
+
+    Every selection of one relation (aliases, fragments) is served by the same
+    prefetch, so its queryset must load each column any of them reads.
+
+    Args:
+        target: The {lookup: PrefetchPlan} map, updated in place.
+        plans: The plans to merge into "target".
+    """
+    for lookup, plan in plans.items():
+        prior = target.get(lookup)
+        if (
+            prior is None
+            or prior is plan
+            or prior.generic_buckets
+            or plan.generic_buckets
+        ):
+            target[lookup] = plan
+            continue
+        target[lookup] = PrefetchPlan(
+            # An empty column list loads every column, so it absorbs the other.
+            only_cols=(
+                list(dict.fromkeys(prior.only_cols + plan.only_cols))
+                if prior.only_cols and plan.only_cols
+                else []
+            ),
+            child_select=list(dict.fromkeys(prior.child_select + plan.child_select)),
+            child_annotations={**prior.child_annotations, **plan.child_annotations},
+            child_aliases={**prior.child_aliases, **plan.child_aliases},
+        )
 
 
 def _build_member_queryset(member_model: type[Model], plan: PrefetchPlan) -> QuerySet:
@@ -2973,13 +3007,12 @@ def _walk_filtered_prefetches(
             # same lookup (aliases, fragments) can share one prefetch cache
             # only when their filter AND their window slice match; otherwise
             # whichever cache we build would serve wrong rows to the others.
-            seen.setdefault(lookup, set()).add(
-                (
-                    bool(filter_value),
-                    repr(filter_value),
-                    repr(window_params[0] if window_params is not None else None),
-                )
+            row_set = (
+                bool(filter_value),
+                repr(filter_value),
+                repr(window_params[0] if window_params is not None else None),
             )
+            seen.setdefault(lookup, set()).add(row_set)
 
             if window_params is not None:
                 slice_tuple, results_field_node, _page_args, _paginator = window_params
@@ -3026,6 +3059,32 @@ def _walk_filtered_prefetches(
 
                             inner_graphene = _gdx_graphene_type(inner_gql)
 
+                # A twin with the same row set (an alias, a fragment) shares
+                # ONE window prefetch, so that prefetch must load the columns
+                # of every twin: build it from the union of their row
+                # selections and let it replace the twin's.
+                twin_at = next(
+                    (
+                        i
+                        for i, prior in enumerate(out)
+                        if prior.prefetch_through == lookup
+                        and getattr(prior, "_gqx_row_set", None) == row_set
+                    ),
+                    None,
+                )
+                if twin_at is not None:
+                    twin_rows = out[twin_at]._gqx_row_selection
+                    sub_selection = (
+                        None
+                        if twin_rows is None or sub_selection is None
+                        else SelectionSetNode(
+                            selections=(
+                                *twin_rows.selections,
+                                *sub_selection.selections,
+                            )
+                        )
+                    )
+
                 # Phase E (AC1): pass hook + info into build_window_prefetch so the
                 # hook is applied on the filter-applied base qs before pre-check 7.
                 pf = inst.build_window_prefetch(
@@ -3043,7 +3102,12 @@ def _walk_filtered_prefetches(
                 if pf is not None:
                     # Tag the parent model+lookup so list_resolver can distinguish
                     # a window-sliced empty cache from a zero-child empty cache.
-                    out.append(pf)
+                    pf._gqx_row_set = row_set
+                    pf._gqx_row_selection = sub_selection
+                    if twin_at is None:
+                        out.append(pf)
+                    else:
+                        out[twin_at] = pf
                     if field.selection_set and sub_gql is not None:  # pragma: no branch
                         # #57: thread _fmap_cache through window-slice descent so
                         # _relation_field_map/_concrete_field_map are memoized at

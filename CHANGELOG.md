@@ -5,6 +5,15 @@
 - CI and docs only: the manual documentation workflow now deploys GitHub Pages when run from
   `main`, so docs changes can be published without a release. Release tags still deploy the docs.
 
+### Fixes and changes
+
+- Two selections of one nested list that share a prefetch, such as two aliases or a fragment
+  beside a direct selection, now load the columns of both. The window prefetch loaded only the
+  first selection's columns and the plain prefetch only the last one's, so the other selection
+  fetched each missing column with one query per row: 17 statements instead of 2 for three
+  posts under each of five authors. The SQL of a single selection does not change
+  ([#283](https://github.com/eamigo86/django-graphex/pull/283)).
+
 ### Documentation
 
 - The graphql-core-speedups page cites the Linux measurements of the marked relations and the
