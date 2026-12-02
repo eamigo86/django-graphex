@@ -340,18 +340,21 @@ Filter on the field, paginate/order on `results`:
 ```
 
 **What it optimizes:** the **one** `Prefetch` covering every author's posts adds
-two window functions and filters to the page window, so it fetches only each
-author's requested **page rows** DB-side (not all-then-slice-in-memory):
+a row-number window function and filters to the page window, so it fetches only
+each author's requested **page rows** DB-side (not all-then-slice-in-memory):
 
 ```python
 _gqx_rn    = Window(RowNumber(), partition_by=[F("author_id")], order_by=...)
-_gqx_total = Window(Count("*"),  partition_by=[F("author_id")])
+_gqx_total = Window(Count("*"),  partition_by=[F("author_id")])  # only with totalCount
 # ...then .filter(_gqx_rn__gt=offset, _gqx_rn__lte=offset + limit)
 ```
 
 `totalCount` is the **per-partition filtered `COUNT(*)`** read off `_gqx_total`,
-so it reflects the nested filter without an extra query. Adding authors never
-adds queries — the level stays at a **constant** query count.
+so it reflects the nested filter without an extra query. For a page with no
+rows (an offset past the end), the total comes from a count subquery on the
+parent query instead. Both counts are added **only when the nested list selects
+`totalCount`**: a nested list that does not ask for it pays for neither. Adding
+authors never adds queries — the level stays at a **constant** query count.
 
 Controlled by [`OPTIMIZE_NESTED_PAGINATION`](#settings) (default `True`). When a
 relation is not windowable, the same single `Prefetch` is reused and the page is

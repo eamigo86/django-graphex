@@ -392,3 +392,223 @@ def test_native_nested_cursor_falls_back_without_window() -> None:
         "Cursor nested list must NOT use the window optimizer (keyset opaque); "
         "got ROW_NUMBER() SQL:\n" + "\n".join(sql_list)
     )
+
+
+# ---------------------------------------------------------------------------
+# Counts on demand: "_gqx_total" and the #64 "_gqx_cnt_" subquery exist only to
+# answer "totalCount", so a nested list that does not select it pays for neither.
+# ---------------------------------------------------------------------------
+
+
+def _run_captured(schema: GraphQLSchema, query: str) -> tuple[dict, list[str]]:
+    """Execute a query and return its data with the SQL it emitted.
+
+    Args:
+        schema: The native schema to execute against.
+        query: The GraphQL document.
+
+    Returns:
+        The response data and the upper-cased SQL statements, in order.
+    """
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from graphql import graphql_sync
+
+    with CaptureQueriesContext(connection) as ctx:
+        result = graphql_sync(schema, query)
+    assert result.errors is None, result.errors
+    return result.data, [q["sql"].upper() for q in ctx.captured_queries]
+
+
+def _posts_nodes(data: dict, key: str = "posts") -> list[dict]:
+    """Return the nested list node of every author, ordered by author name.
+
+    Args:
+        data: The response data of an "authors" query.
+        key: The response key of the nested list.
+
+    Returns:
+        The nested list nodes.
+    """
+    rows = sorted(data["authors"]["results"], key=lambda r: r["name"])
+    return [r[key] for r in rows]
+
+
+@pytest.mark.django_db
+def test_window_without_total_count_adds_neither_count() -> None:
+    """Ships broken if a nested page that never selects "totalCount" still adds
+    the window COUNT column or the per-parent count subquery.
+    """
+    _seed(num_authors=3, posts_each=8)
+    schema = _build_native_nested_schema()
+    data, sql = _run_captured(
+        schema,
+        '{ authors { results { name posts { results(limit: 3, offset: 2, ordering: "title") { title } } } } }',
+    )
+    joined = "\n".join(sql)
+    assert "ROW_NUMBER()" in joined
+    assert "_GQX_CNT_" not in joined, joined
+    assert "COUNT(*) OVER" not in joined, joined
+    assert "_GQX_TOTAL" not in joined, joined
+    for i, node in enumerate(_posts_nodes(data)):
+        assert [r["title"] for r in node["results"]] == [
+            f"a{i:02d}-post{p:02d}" for p in (2, 3, 4)
+        ]
+
+
+_TOTAL_SELECTIONS = {
+    "direct": ("totalCount", ""),
+    "alias": ("n: totalCount", ""),
+    "inline_fragment": ("... on _WU6bPostList { totalCount }", ""),
+    "named_fragment": ("...F", "fragment F on _WU6bPostList { totalCount }"),
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("shape", sorted(_TOTAL_SELECTIONS))
+def test_window_with_total_count_keeps_both_counts(shape: str) -> None:
+    """Ships broken if a nested page that selects "totalCount" (directly, by
+    alias or through an inline or named fragment) loses a count or its value.
+    """
+    _seed(num_authors=3, posts_each=8)
+    schema = _build_native_nested_schema()
+    selection, fragment = _TOTAL_SELECTIONS[shape]
+    key = "n" if shape == "alias" else "totalCount"
+    data, sql = _run_captured(
+        schema,
+        '{ authors { results { name posts { results(limit: 3, offset: 0, ordering: "title") { title } '
+        + selection
+        + " } } } } "
+        + fragment,
+    )
+    joined = "\n".join(sql)
+    assert "COUNT(*) OVER" in joined, joined
+    assert "_GQX_CNT_" in joined, joined
+    nodes = _posts_nodes(data)
+    assert [n[key] for n in nodes] == [8, 8, 8]
+    assert all(len(n["results"]) == 3 for n in nodes)
+
+
+@pytest.mark.django_db
+def test_two_aliases_only_one_selects_total_count_keeps_counts() -> None:
+    """Ships broken if two aliases of one relation share a window prefetch that
+    was built without the counts because the first alias skipped "totalCount".
+    """
+    _seed(num_authors=3, posts_each=8)
+    schema = _build_native_nested_schema()
+    args = '(limit: 3, offset: 0, ordering: "title")'
+    data, sql = _run_captured(
+        schema,
+        "{ authors { results { name "
+        f"a: posts {{ results{args} {{ title }} }} "
+        f"b: posts {{ results{args} {{ title }} totalCount }} "
+        "} } }",
+    )
+    # The shared prefetch is the first alias's (no window total); the total
+    # rides the parent's #64 count subquery instead.
+    assert "_GQX_CNT_" in "\n".join(sql)
+    for node in _posts_nodes(data, "b"):
+        assert node["totalCount"] == 8
+        assert len(node["results"]) == 3
+    for node in _posts_nodes(data, "a"):
+        assert len(node["results"]) == 3
+    # No per-parent queries: count authors? + authors + one shared window prefetch.
+    assert len(sql) <= 4, sql
+
+
+@pytest.mark.django_db
+def test_two_aliases_total_on_narrower_second_keeps_first_columns() -> None:
+    """Ships broken if the alias that selects "totalCount" takes over the shared
+    prefetch and its narrower columns, so the first alias's extra column loads
+    once per row.
+    """
+    _seed(num_authors=5, posts_each=8)
+    schema = _build_native_nested_schema()
+    args = '(limit: 3, offset: 0, ordering: "title")'
+    wide = f"a: posts {{ results{args} {{ title body }} }} "
+    _, baseline = _run_captured(
+        schema,
+        "{ authors { results { name "
+        + wide
+        + f"b: posts {{ results{args} {{ title }} }} }} }} }}",
+    )
+    data, sql = _run_captured(
+        schema,
+        "{ authors { results { name "
+        + wide
+        + f"b: posts {{ results{args} {{ title }} totalCount }} }} }} }}",
+    )
+    assert len(sql) == len(baseline), sql
+    assert [n["totalCount"] for n in _posts_nodes(data, "b")] == [8] * 5
+    assert all(len(n["results"]) == 3 for n in _posts_nodes(data, "a"))
+
+
+@pytest.mark.django_db
+def test_two_aliases_total_count_on_first_only_keeps_counts() -> None:
+    """Ships broken if the merge keeps the later, count-less alias instead of
+    the one that selects "totalCount".
+    """
+    _seed(num_authors=2, posts_each=6)
+    schema = _build_native_nested_schema()
+    args = '(limit: 2, offset: 0, ordering: "title")'
+    data, sql = _run_captured(
+        schema,
+        "{ authors { results { name "
+        f"a: posts {{ results{args} {{ title }} totalCount }} "
+        f"b: posts {{ results{args} {{ title }} }} "
+        "} } }",
+    )
+    assert [n["totalCount"] for n in _posts_nodes(data, "a")] == [6, 6]
+    assert len(sql) <= 4, sql
+
+
+@pytest.mark.django_db
+def test_empty_page_without_total_count_runs_no_count_query() -> None:
+    """Ships broken if an offset-beyond-end page that never selects "totalCount"
+    still runs a COUNT query, per parent or otherwise.
+    """
+    _seed(num_authors=4, posts_each=5)
+    schema = _build_native_nested_schema()
+    template = (
+        "{ authors { results { name posts { results(limit: 3, offset: %d, "
+        'ordering: "title") { title } } } } }'
+    )
+    _, sql_page = _run_captured(schema, template % 0)
+    data, sql_empty = _run_captured(schema, template % 50)
+    assert all(n["results"] == [] for n in _posts_nodes(data))
+    assert len(sql_empty) == len(sql_page), sql_empty
+    assert "COUNT(" not in "\n".join(sql_empty), sql_empty
+
+
+@pytest.mark.django_db
+def test_empty_page_with_total_count_uses_subquery_no_n_plus_1() -> None:
+    """Ships broken if an offset-beyond-end page that selects "totalCount" reports
+    the wrong total or falls back to a COUNT per parent.
+    """
+    _seed(num_authors=4, posts_each=5)
+    schema = _build_native_nested_schema()
+    query = (
+        "{ authors { results { name posts { results(limit: 3, offset: 50, "
+        'ordering: "title") { title } totalCount } } } }'
+    )
+    data, sql = _run_captured(schema, query)
+    assert all(n["results"] == [] for n in _posts_nodes(data))
+    assert [n["totalCount"] for n in _posts_nodes(data)] == [5, 5, 5, 5]
+    assert "_GQX_CNT_" in "\n".join(sql)
+    assert len(sql) <= 4, sql
+
+
+@pytest.mark.django_db
+def test_non_empty_page_with_total_count_unchanged() -> None:
+    """Ships broken if a non-empty page that selects "totalCount" stops reading
+    the partition total from the window column.
+    """
+    _seed(num_authors=3, posts_each=8)
+    schema = _build_native_nested_schema()
+    data, sql = _run_captured(
+        schema,
+        '{ authors { results { name posts { results(limit: 3, offset: 6, ordering: "title") { title } totalCount } } } }',
+    )
+    assert [n["totalCount"] for n in _posts_nodes(data)] == [8, 8, 8]
+    assert [len(n["results"]) for n in _posts_nodes(data)] == [2, 2, 2]
+    assert len(sql) <= 4, sql

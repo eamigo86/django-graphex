@@ -956,12 +956,14 @@ class DjangoNestedListObjectField(DjangoListObjectField):
         child_graphene_type: Any = None,
         hook: Any = None,
         info: Any = None,
+        with_total: bool = True,
     ) -> Prefetch | None:
         """Build a window-function Prefetch that DB-side slices the nested list.
 
         Returns a "Prefetch" with a queryset annotated with "_gqx_rn"
-        (ROW_NUMBER) and "_gqx_total" (COUNT(*)) window functions, filtered to
-        the page window, so only the requested page rows are fetched per parent.
+        (ROW_NUMBER) and, when "with_total" is set, "_gqx_total" (COUNT(*))
+        window functions, filtered to the page window, so only the requested
+        page rows are fetched per parent.
 
         Returns None when any applicability pre-check fails, signalling the
         caller to fall back to "build_prefetch".
@@ -988,6 +990,11 @@ class DjangoNestedListObjectField(DjangoListObjectField):
             hook: an optional "optimize_<field>" queryset hook applied to the
                 filtered base queryset before the window expressions.
             info: the GraphQL resolve info, or None.
+            with_total: whether the nested list selects "totalCount". When
+                False neither the "_gqx_total" window column nor the #64
+                "_gqx_cnt_" parent subquery is added; "list_resolver" then
+                supplies a lazy count that runs only if it is read. Defaults to
+                True (the conservative choice for callers that cannot tell).
 
         Returns:
             A "Prefetch" with a window-annotated queryset, or None.
@@ -1155,12 +1162,17 @@ class DjangoNestedListObjectField(DjangoListObjectField):
                 # Graceful fallback: return None so caller uses build_prefetch.
                 return None
 
-        qs = qs.annotate(
-            _gqx_rn=Window(
+        # One annotate() call: each call re-walks the model's _meta.get_fields().
+        window_exprs: dict[str, Any] = {
+            "_gqx_rn": Window(
                 RowNumber(), partition_by=[F(fk_attname)], order_by=order_exprs
-            ),
-            _gqx_total=Window(Count("*"), partition_by=[F(fk_attname)]),
-        )
+            )
+        }
+        if with_total:
+            window_exprs["_gqx_total"] = Window(
+                Count("*"), partition_by=[F(fk_attname)]
+            )
+        qs = qs.annotate(**window_exprs)
         qs = qs.filter(_gqx_rn__gt=offset, _gqx_rn__lte=offset + limit)
 
         # Apply column narrowing only when the spike confirmed .only() survives.
@@ -1188,12 +1200,15 @@ class DjangoNestedListObjectField(DjangoListObjectField):
         # The base queryset snapshotted above (filters + hook applied, window
         # exprs not yet) is stored on the Prefetch so the annotation counts
         # EXACTLY the rows the window path pages over.
-        pf._gqx_cnt_qs = _cnt_base_qs
-        pf._gqx_cnt_fk_attname = fk_attname
-        # The child column holds the parent's FK TARGET value (the pk unless the
-        # FK uses to_field), so the count correlates on that parent column.
-        pf._gqx_cnt_parent_attname = fk_field.target_field.attname
-        pf._gqx_cnt_attr = _GQX_CNT_ATTR_PREFIX + self.accessor
+        # Skipped entirely when "totalCount" is not selected: no attributes means
+        # _apply_optimizations adds no subquery to the parent queryset.
+        if with_total:
+            pf._gqx_cnt_qs = _cnt_base_qs
+            pf._gqx_cnt_fk_attname = fk_attname
+            # The child column holds the parent's FK TARGET value (the pk unless
+            # the FK uses to_field), so the count correlates on that column.
+            pf._gqx_cnt_parent_attname = fk_field.target_field.attname
+            pf._gqx_cnt_attr = _GQX_CNT_ATTR_PREFIX + self.accessor
 
         return pf
 
@@ -1243,32 +1258,45 @@ class DjangoNestedListObjectField(DjangoListObjectField):
         win_results = getattr(root, win_attr, None)
         if win_results is not None:
             # Window-sliced path: rows may be empty (offset-beyond-end or zero-child).
-            if win_results:
-                # Non-empty page: partition count rides the first row.
-                count = win_results[0]._gqx_total
+            count: Any
+            cnt_attr = _GQX_CNT_ATTR_PREFIX + self.accessor
+            _sentinel: Any = object()
+            # Non-empty page: the partition count rides the first row when the
+            # window carried "_gqx_total" (i.e. "totalCount" was selected).
+            row_total = (
+                getattr(win_results[0], "_gqx_total", _sentinel)
+                if win_results
+                else _sentinel
+            )
+            # Empty page: ambiguous (zero-child or offset-beyond-end).
+            # --- #64 fix: prefer the pre-computed Subquery annotation ----------
+            # _apply_optimizations annotates the parent QS with a Subquery count
+            # under `_gqx_cnt_<accessor>` so we read it in memory instead of
+            # issuing a per-parent COUNT (N+1 elimination).
+            annotated_cnt = getattr(root, cnt_attr, _sentinel)
+            if row_total is not _sentinel:
+                count = row_total
+            elif annotated_cnt is not _sentinel:
+                # Subquery returns None when the parent has zero children
+                # -> normalise to 0.
+                count = int(annotated_cnt) if annotated_cnt is not None else 0
             else:
-                # Empty page: ambiguous (zero-child or offset-beyond-end).
-                # --- #64 fix: prefer the pre-computed Subquery annotation ------
-                # _apply_optimizations annotates the parent QS with a Subquery
-                # count under `_gqx_cnt_<accessor>` so we read it in memory
-                # instead of issuing a per-parent COUNT (N+1 elimination).
-                cnt_attr = _GQX_CNT_ATTR_PREFIX + self.accessor
-                _sentinel: Any = object()
-                annotated_cnt = getattr(root, cnt_attr, _sentinel)
-                if annotated_cnt is not _sentinel:
-                    # Annotation is present: Subquery returns None when the parent
-                    # has zero children → normalise to 0.
-                    count = int(annotated_cnt) if annotated_cnt is not None else 0
-                else:
-                    # Fallback: issue a count() for backwards compatibility when
-                    # the annotation is absent (e.g. a deeper nested list whose
-                    # window Prefetch was re-rooted, OPTIMIZE_QUERYSET=False, a
-                    # custom resolver that bypassed _apply_optimizations, or a
-                    # degraded annotation).  MUST reproduce the row set
-                    # build_window_prefetch paged over: the same user filter,
-                    # the same custom @filter_field methods, AND the same
-                    # optimize_<field> hook -- otherwise the overshoot page
-                    # reports a different (and unscoped) total than page one.
+                # Lazy fallback: "totalCount" was not selected (no window total,
+                # no annotation), or the annotation is absent (a deeper nested
+                # list whose window Prefetch was re-rooted, OPTIMIZE_QUERYSET=False,
+                # a custom resolver that bypassed _apply_optimizations, or a
+                # degraded annotation).  The COUNT runs only if something reads
+                # ".count".  MUST reproduce the row set build_window_prefetch
+                # paged over: the same user filter, the same custom
+                # @filter_field methods, AND the same optimize_<field> hook --
+                # otherwise the overshoot page reports a different (and
+                # unscoped) total than page one.
+                def _count_rows() -> int:
+                    """Count the un-windowed filtered rows of this parent.
+
+                    Returns:
+                        The total the window path paged over.
+                    """
                     manager_qs = getattr(root, self.accessor).all()
                     manager_qs = apply_object_type_get_queryset(
                         manager_qs, output_type, info
@@ -1290,7 +1318,10 @@ class DjangoNestedListObjectField(DjangoListObjectField):
                         filter_value=filter_value,
                         is_window=True,
                     )
-                    count = filtered_qs.count()
+                    return filtered_qs.count()
+
+                count = _count_rows
+
             return DjangoListObjectBase(
                 count=count,
                 results=win_results,

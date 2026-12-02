@@ -2847,6 +2847,36 @@ def _walk_window_params(
     return (slice_tuple, results_field_node, page_args, paginator)
 
 
+def _selects_total_count(
+    field: Any, sub_gql: GraphQLObjectType | None, info: GraphQLResolveInfo
+) -> bool:
+    """Tell whether a nested list selection asks for "totalCount".
+
+    Looks through aliases, inline fragments and named fragments. Conservative:
+    an unreadable selection counts as selecting it, so the counts are kept.
+
+    Args:
+        field: The FieldNode of the nested list.
+        sub_gql: The GraphQL type of the nested list wrapper.
+        info: The GraphQL resolve info.
+
+    Returns:
+        False only when the selection is readable and lacks "totalCount".
+    """
+    if sub_gql is None or getattr(field, "selection_set", None) is None:
+        return True
+    return any(
+        node.name.value in ("totalCount", "total_count")
+        for node in _iter_unique_promotion_fields(
+            field.selection_set,
+            sub_gql,
+            info.schema,
+            info.fragments,
+            info.variable_values,
+        )
+    )
+
+
 def _walk_filtered_prefetches(
     gql_type: GraphQLObjectType | None,
     model: type[Model] | None,
@@ -3039,6 +3069,7 @@ def _walk_filtered_prefetches(
                     child_graphene_type=inner_graphene,
                     hook=hook,
                     info=info,
+                    with_total=_selects_total_count(field, sub_gql, info),
                 )
                 if pf is not None:
                     # Tag the parent model+lookup so list_resolver can distinguish
@@ -3452,14 +3483,35 @@ def build_filtered_prefetches(
     # lookup asked for the SAME row set. When they disagree the prefetch is
     # dropped and each selection resolves per parent, which is correct for
     # every one of them.
+    # Aliases of one relation share a single Prefetch: the first one, whose
+    # columns every alias reads. The window counts exist only for a selection
+    # that asks for "totalCount", so when the kept Prefetch lacks them and a
+    # later twin (same filter, same slice) has them, the kept Prefetch takes the
+    # twin's #64 parent-count attributes. list_resolver then reads that parent
+    # annotation for every page, so each alias gets a correct total without a
+    # per-parent query, and the shared columns stay those of the first alias.
     filtered: list[Any] = []
-    kept: set[str] = set()
+    kept: dict[str, Any] = {}
     for pf in out:
         through = pf.prefetch_through
-        if len(seen.get(through, ())) != 1 or through in kept:
+        if len(seen.get(through, ())) != 1:
             continue
-        kept.add(through)
-        filtered.append(pf)
+        first = kept.get(through)
+        if first is None:
+            kept[through] = pf
+            filtered.append(pf)
+        elif (
+            getattr(pf, "_gqx_cnt_attr", None)
+            and not getattr(first, "_gqx_cnt_attr", None)
+            and first.to_attr == pf.to_attr
+        ):
+            for name in (
+                "_gqx_cnt_qs",
+                "_gqx_cnt_fk_attname",
+                "_gqx_cnt_parent_attname",
+                "_gqx_cnt_attr",
+            ):
+                setattr(first, name, getattr(pf, name))
     # A disagreement that involves a filter also poisons the PLAIN prefetch:
     # an unfiltered cache would serve unfiltered rows to the filtered
     # selection. Report those lookups so the caller strips them too.

@@ -633,8 +633,9 @@ all-then-slice-in-memory.
 ```
 
 `totalCount` is the per-partition **filtered** `COUNT(*)` (read from a second
-window function, `_gqx_total`), and the `category { name }` join rides along in
-the same prefetch — N+1-safe regardless of how many authors or posts exist.
+window function, `_gqx_total`, which is added only because `totalCount` is
+selected), and the `category { name }` join rides along in the same prefetch —
+N+1-safe regardless of how many authors or posts exist.
 
 > The shipped `optimize_posts` adds a stable secondary ordering
 > (`order_by("-id", "title")`) because it layers cleanly on top of the

@@ -17,6 +17,15 @@ All notable changes to this library are documented here. The format is based on
 - CI and docs only: the manual documentation workflow now deploys GitHub Pages when run from
   `main`, so docs changes can be published without a release. Release tags still deploy the docs.
 
+### Fixes and changes
+
+- A window-paginated nested list adds its two per-parent counts only when it selects
+  `totalCount`: the `COUNT(*) OVER` column of the window prefetch and the count subquery on the
+  parent query that answers an empty page. A nested list that does not ask for `totalCount` now
+  runs neither, and its total is counted only if something reads it. Responses do not change.
+  When two aliases of one relation share a prefetch and only one of them selects `totalCount`, its
+  total comes from the parent's count subquery, still without a query per parent.
+
 ### Documentation
 
 - The graphql-core-speedups page cites the Linux measurements of the marked relations and the

@@ -139,7 +139,8 @@ before; now it is a list type):
     `ROW_NUMBER() OVER (PARTITION BY author_id)` window inside that single
     `Prefetch` — so each author's posts query fetches **only the requested page
     rows**, not every post then sliced in memory. `totalCount` is the
-    per-partition filtered `COUNT(*)` carried on the row. (When the window path
+    per-partition filtered `COUNT(*)` carried on the row, computed only when
+    `totalCount` is selected. (When the window path
     declines, the same single `Prefetch` is reused and `limit` / `offset` /
     `ordering` are applied in memory over its cache — see
     [Performance (N+1)](#performance-n1) below.) Adding authors never adds
