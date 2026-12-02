@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 4.6.1 — 2026-12-02
+
+Responses do not change. A nested list that does not select `totalCount` no longer computes its
+per-parent counts, and two selections of one nested list no longer fetch missing columns one row
+at a time.
 
 - CI and docs only: the manual documentation workflow now deploys GitHub Pages when run from
   `main`, so docs changes can be published without a release. Release tags still deploy the docs.
@@ -24,6 +28,8 @@
 
 - The graphql-core-speedups page cites the Linux measurements of the marked relations and the
   released packages, and labels the playground table as django-graphex 4.5.0 on an Apple M3 Max.
+- The graphql-core-speedups page's Linux figures come from a new batch measured on this
+  release's code: three GitHub-hosted runs of every framework, with and without `FastExecutor`.
 
 ## 4.6.0 — 2026-12-01
 
