@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI only: the workflow token is now read-only by default. Only the job that creates the GitHub
+  Release can write to the repository, so tests and builds no longer run with a write token.
+
 ## 4.6.2 — 2026-12-02
 
 Responses do not change. Two selections of one nested list, where one of them selects a

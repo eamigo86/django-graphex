@@ -23,9 +23,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
-  pull-requests: read
+  contents: read
 
 jobs:
   test:
@@ -448,6 +446,9 @@ jobs:
   create-release:
     needs: [ publish, get-version, release-artifact ]
     runs-on: ubuntu-latest
+    # The only job that writes to the repository: it creates the GitHub Release.
+    permissions:
+      contents: write
     # Only cut a GitHub Release for a real version tag.
     if: |
       needs.publish.result == 'success' &&
