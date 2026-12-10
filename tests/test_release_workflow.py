@@ -340,6 +340,21 @@ def test_release_and_pages_require_a_pushed_version_tag() -> None:
 
 
 @requires_repo_paths(".github/workflows/cicd.yaml", ".github/workflows/docs.yml")
+def test_only_the_github_release_job_can_write_to_the_repository() -> None:
+    """Keep the write token away from every job that runs project code.
+
+    Tests and builds execute third-party packages, so the workflow default is
+    read-only and only the job that creates the GitHub Release opts into write.
+    """
+    workflow = _workflow()
+    default = workflow.split("\npermissions:\n", 1)[1].split("\njobs:", 1)[0]
+    assert default.split() == ["contents:", "read"]
+    assert workflow.count("contents: write") == 1
+    assert "    permissions:\n      contents: write\n" in _job("create-release")
+    assert "packages: write" not in workflow
+
+
+@requires_repo_paths(".github/workflows/cicd.yaml", ".github/workflows/docs.yml")
 def test_tag_version_is_rejected_before_the_artifact_build() -> None:
     """A mismatched tag fails in get-version before any releasable bytes exist.
 

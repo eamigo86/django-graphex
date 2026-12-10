@@ -47,6 +47,9 @@ the production environment and the tagged Pages artifact; a tag name alone
 cannot promote a manual run. The version-match check still rejects a tag that
 does not match the package metadata before an artifact is built.
 
+The workflow token is read-only by default. Only `create-release` has
+`contents: write`; jobs that run tests or builds must not request it.
+
 ## Publishing the docs between releases
 
 Release tags deploy the docs to GitHub Pages after PyPI. To publish them
